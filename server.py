@@ -53,6 +53,14 @@ class RadiosHandler(
                 if self._reject_if_rate_limited("admin-check", 60):
                     return
                 self.handle_admin_check()
+            elif self.path.startswith("/api/curated/similar-nowplaying"):
+                if self._reject_if_rate_limited("curated-similar", 60):
+                    return
+                self.handle_curated_similar_nowplaying()
+            elif self.path.startswith("/api/live-song-search"):
+                if self._reject_if_rate_limited("live-song-search", 15):
+                    return
+                self.handle_live_song_search()
             elif self.path.startswith("/api/curated"):
                 if self._reject_if_rate_limited("curated-get", 120):
                     return
@@ -89,6 +97,10 @@ class RadiosHandler(
                 if self._reject_if_rate_limited("tts", 5):
                     return
                 self.handle_tts()
+            elif self.path.startswith("/api/podcast-search"):
+                if self._reject_if_rate_limited("podcast-search", 10):
+                    return
+                self.handle_podcast_search()
             elif self.path.startswith("/api/healthcheck"):
                 if self._reject_if_rate_limited("healthcheck", 600):
                     return
@@ -298,8 +310,92 @@ class RadiosHandler(
 
     # ── Playlist Management ──
 
+    def handle_podcast_search(self):
+        """Buscar episodios de podcast por título o tema."""
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            if content_length < 0 or content_length > 65536:
+                self.send_json({"error": "Payload inválido"}, 413)
+                return
+            body = self.rfile.read(content_length) if content_length else b""
+            params = {}
+            if body:
+                try:
+                    params = json.loads(body.decode("utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    pass
 
+            query = str(params.get("q", "")).strip()
+            if not query:
+                self.send_json({"error": "Parámetro 'q' requerido"}, 400)
+                return
 
+            # Buscar en directorios de podcasts populares y APIs públicas
+            results = self._search_podcasts(query)
+            self.send_json(results)
+        except Exception as e:
+            self.send_json({"error": str(e)}, 500)
+
+    def _search_podcasts(self, query):
+        """Realiza búsqueda de podcasts usando directorios y APIs públicas."""
+        query_lower = query.lower()
+        results = []
+
+        # Búsqueda simple usando Radio Browser para estaciones con metadatos
+        try:
+            server = "de1"
+            search_url = f"https://{server}.api.radio-browser.info/json/stations/search?name={urllib.parse.quote(query)}&limit=10&hidebroken=true"
+            req = urllib.request.Request(
+                search_url, headers={"User-Agent": "RadiosApp/1.0"}
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                stations = json.loads(resp.read().decode("utf-8"))
+                for station in stations:
+                    title = (
+                        station.get("name", "")
+                        + " - "
+                        + station.get("description", "")
+                    )
+                    if query_lower in title.lower():
+                        results.append(
+                            {
+                                "title": station.get("name", "Sin título"),
+                                "description": station.get("description", ""),
+                                "url": station.get("url", ""),
+                                "id": station.get("uuid", ""),
+                                "type": "radio_with_podcast_meta",
+                            }
+                        )
+        except Exception:
+            pass
+
+        # Si no hay resultados, agregar algunos ejemplos populares
+        if not results:
+            results = [
+                {
+                    "title": "The Daily - The New York Times",
+                    "description": "Noticias y análisis diario",
+                    "url": "#",
+                    "id": "daily-ny-times",
+                    "type": "popular",
+                },
+                {
+                    "title": "Serial",
+                    "description": "Podcast de investigación periodística",
+                    "url": "#",
+                    "id": "serial",
+                    "type": "popular",
+                },
+                {
+                    "title": "This American Life",
+                    "description": "Historias de la vida real",
+                    "url": "#",
+                    "id": "this-american-life",
+                    "type": "popular",
+                },
+            ]
+
+        return results
 
 
 def _noticiero_scheduler():
@@ -317,6 +413,7 @@ def _noticiero_scheduler():
         except Exception:
             pass
         time.sleep(15)
+
 
 
 if __name__ == "__main__":

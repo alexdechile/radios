@@ -1,0 +1,126 @@
+{
+  "componentName": "Page",
+  "state": {
+    "podcastSearchQuery": "",
+    "podcastResults": [],
+    "selectedPodcastEpisode": null,
+    "isPlayingPodcast": false,
+    "podcastProgress": 0,
+    "lastSearchTime": 0
+  },
+  "methods": {
+    "searchPodcasts": {
+      "type": "JSFunction",
+      "value": "async function() { const query = this.state.podcastSearchQuery; if (!query) return; const now = Date.now(); if (now - this.state.lastSearchTime < 3000) { alert('Esperar un momento'); return; } this.state.lastSearchTime = now; const res = await fetch(getApiUrl('/api/podcast-search?q=' + encodeURIComponent(query)), { headers: { 'User-Agent': 'RadiosApp/1.0' } }); const data = await res.json(); this.state.podcastResults = data || []; this.state.lastSearchTime = now; }"
+    },
+    "playPodcastEpisode": {
+      "type": "JSFunction",
+      "value": "function(episode) { this.state.selectedPodcastEpisode = episode; this.state.isPlayingPodcast = true; this.state.podcastProgress = 0; const url = episode.url || episode.audio_url; if (player && url) { player.src = { title: episode.title, sources: [{ src: url, type: 'audio/mpeg' }] }; player.play(); } }"
+    },
+    "pausePodcast": {
+      "type": "JSFunction",
+      "value": "function() { if (player) { player.pause(); } }"
+    },
+    "stopPodcast": {
+      "type": "JSFunction",
+      "value": "function() { if (player) { player.stop(); this.state.isPlayingPodcast = false; this.state.podcastProgress = 0; } }"
+    },
+    "updatePodcastProgress": {
+      "type": "JSFunction",
+      "value": "function() { if (player && player.currentTime) { this.state.podcastProgress = Math.round(player.currentTime); } }"
+    }
+  },
+  "children": [
+    {
+      "componentName": "TinyCard",
+      "props": {
+        "title": "🎧 Podcasts"
+      },
+      "children": [
+        {
+          "componentName": "TinyFormItem",
+          "props": {
+            "label": "Buscar"
+          },
+          "children": [
+            {
+              "componentName": "TinyInput",
+              "props": {
+                "placeholder": "Título, tema o artista",
+                "modelValue": {
+                  "type": "JSExpression",
+                  "model": true,
+                  "value": "this.state.podcastSearchQuery"
+                },
+                "onChange": {
+                  "type": "JSFunction",
+                  "value": "function(event) { this.state.podcastSearchQuery = event.target.value; }"
+                },
+                "clearable": true
+              }
+            }
+          ]
+        },
+        {
+          "componentName": "TinyButton",
+          "props": {
+            "text": "🔍 Buscar",
+            "onClick": {
+              "type": "JSFunction",
+              "value": "searchPodcasts"
+            }
+          }
+        },
+        {
+          "componentName": "TinyGrid",
+          "props": {
+            "columns": [
+              {
+                "field": "title",
+                "title": "Título"
+              },
+              {
+                "field": "description",
+                "title": "Descripción"
+              },
+              {
+                "field": "duration",
+                "title": "Dur."
+              }
+            ],
+            "data": {
+              "type": "JSExpression",
+              "model": true,
+              "value": "this.state.podcastResults"
+            }
+          }
+        },
+        {
+          "componentName": "TinySelect",
+          "props": {
+            "placeholder": "Selecciona episodio",
+            "modelValue": {
+              "type": "JSExpression",
+              "model": true,
+              "value": "this.state.selectedPodcastEpisode"
+            },
+            "options": (() => {
+              const defaultOpts = [{ label: "Ningún episodio seleccionado", value: "" }];
+              if (this.state.podcastResults && this.state.podcastResults.length > 0) {
+                return defaultOpts.concat(this.state.podcastResults.map(ep => ({
+                  label: ep.title || ep.name || 'Sin título',
+                  value: ep.uuid || ep.id || ''
+                })));
+              }
+              return defaultOpts;
+            })(),
+            "onChange": {
+              "type": "JSFunction",
+              "value": "function(event) { const episode = this.state.podcastResults.find(e => e.value === event.target.value); if (episode) playPodcastEpisode(episode); }"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

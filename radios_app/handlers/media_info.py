@@ -474,7 +474,6 @@ class MediaInfoMixin:
                 base["source"] = "duckduckgo"
                 base["track"] = full_song
                 return base
-                return base
 
         return base
 

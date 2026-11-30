@@ -11,8 +11,10 @@
 
   <link rel="stylesheet" href="vendor/plyr/plyr.css">
 
-  <link rel="stylesheet" href="style.css?v=1.6.22">
+  <link rel="stylesheet" href="style.css?v=1.7.9">
   <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="shortcut icon" href="icon-192.png">
   <meta name="theme-color" content="#161722">
   <link rel="apple-touch-icon" href="icon-192.png">
 
@@ -38,6 +40,8 @@
         <div class="app-header-actions">
           <button class="btn-header" id="btnVoiceCommand" title="Comando de voz"><i class="fas fa-microphone"></i></button>
           <button class="btn-header" id="btnSearchToggle" title="Buscar"><i class="fas fa-search"></i></button>
+          <button class="btn-header" id="btnHeaderPlaylist" title="Playlist / Favoritos"><i class="fas fa-list-ul"></i></button>
+          <button class="btn-header" id="btnHeaderTimer" title="Temporizador / Despertador"><i class="far fa-clock"></i></button>
           <button class="btn-header" id="btnExportJSON" title="Guardar lista como JSON">JSON</button>
           <button class="btn-header" id="btnImportJSON" title="Cargar lista desde JSON"><i class="fas fa-folder-open"></i></button>
           <button class="btn-header" id="btnExportM3U" title="Exportar como M3U"><i class="fas fa-file-export"></i></button>
@@ -193,7 +197,7 @@
     </div>
       </div>
 
-      <div class="player-section">
+      <div class="player-section hidden" aria-hidden="true">
         <div class="player-display">
 
           <div class="player-info">
@@ -228,6 +232,9 @@
               <span class="htmx-np-title">Selecciona una emisora para comenzar</span>
               <span class="htmx-np-subtitle"><i class="fas fa-sparkles"></i> Transmisión en vivo y metadatos</span>
             </div>
+            <button type="button" class="htmx-np-info-btn" data-song-info title="Ver canción" aria-label="Ver canción">
+              <i class="fas fa-circle-info"></i>
+            </button>
           </div>
         </div>
         <div id="htmxNpIndicator" class="htmx-np-indicator htmx-indicator"></div>
@@ -241,7 +248,7 @@
 
       </div>
 
-      <div class="controls-section">
+      <div class="controls-section hidden" aria-hidden="true">
         <div class="transport-buttons">
           <button class="btn-transport" id="btnPrev" title="Anterior"><i class="fas fa-backward-step"></i></button>
           <button class="btn-transport play-main" id="btnPlayWinamp" title="Reproducir"><i class="fas fa-play"></i></button>
@@ -296,9 +303,6 @@
         <audio id="audioPlayer" playsinline></audio>
       </div>
 
-      <!-- TTS para noticias por voz (sr-only para Safari iOS) -->
-      <audio id="ttsPlayer" preload="auto" class="sr-only"></audio>
-
       <!-- Modal de Temporizador / Despertador -->
       <div id="timerModal" class="timer-modal">
         <div class="timer-modal-content">
@@ -348,22 +352,6 @@
                 <span>Alarma desactivada.</span>
               </div>
             </div>
-
-            <!-- 
-            <hr class="modal-divider">
-
-            Sección Noticias por Voz — EN STANDBY (oculta, sin eliminar)
-            <div class="timer-section-group">
-              <h4><i class="fas fa-newspaper"></i> Noticias por Voz</h4>
-              <p class="section-desc">De 08:30 a 18:00, cada media hora: noticiero con titulares de Cooperativa.cl y Ex-Ante, frases positivas y cierre musical.</p>
-              <div class="news-controls">
-                <button class="btn-news-toggle" id="btnToggleNews">Activar</button>
-              </div>
-              <div class="timer-status" id="newsStatus">
-                <span>Noticias desactivadas.</span>
-              </div>
-            </div>
-            -->
           </div>
         </div>
       </div>
@@ -449,7 +437,7 @@
   </main>
 
   <script src="vendor/plyr/plyr.js"></script>
-  <script src="app.js?v=1.6.22"></script>
+  <script src="app.js?v=1.7.9"></script>
 
   <!-- HTMX Bridge: actualiza hx-get con URL+nombre de la estación activa -->
   <script>
@@ -474,7 +462,7 @@
       const bar = document.getElementById('htmxNowPlaying');
       if (!bar) return;
       bar.removeAttribute('hx-get');
-      bar.innerHTML = '<div class="htmx-np-inner htmx-np-idle"><span class="htmx-np-pulse">&#9835;</span><div class="htmx-np-texts"><span class="htmx-np-station">Radios App</span><span class="htmx-np-title">Selecciona una emisora para comenzar</span><span class="htmx-np-subtitle"><i class="fas fa-sparkles"></i> Transmisión en vivo y metadatos</span></div></div>';
+      bar.innerHTML = '<div class="htmx-np-inner htmx-np-idle"><span class="htmx-np-pulse">&#9835;</span><div class="htmx-np-texts"><span class="htmx-np-station">Radios App</span><span class="htmx-np-title">Selecciona una emisora para comenzar</span><span class="htmx-np-subtitle"><i class="fas fa-sparkles"></i> Transmisión en vivo y metadatos</span></div><button type="button" class="htmx-np-info-btn" data-song-info title="Ver canción" aria-label="Ver canción"><i class="fas fa-circle-info"></i></button></div>';
       // Re-procesar: sin hx-get el poll cada 15s deja de pedir la canción anterior
       htmx.process(bar);
       if (typeof window.applySongTheme === 'function') {

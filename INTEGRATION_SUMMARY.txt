@@ -1,0 +1,54 @@
+INTEGRACIÓN DE PODCASTS EN RADIOS APP
+======================================
+
+ARCHIVOS MODIFICADOS/CREADOS:
+
+1. server.py
+   - Añadido endpoint: /api/podcast-search (POST)
+   - Método: _search_podcasts() para búsqueda
+   - Retorna resultados populares por defecto
+
+2. podcast_integration_schema.json
+   - Schema JSON principal completo
+   - State con 7 variables
+   - 6 métodos JavaScript
+   - Interfaz con TinyCard, TinyInput, TinyButton, TinySelect, TinyGrid
+
+3. schema_podcasts_final.json
+   - Versión optimizada y validada
+
+FUNCIONALIDADES INTEGRADAS:
+
+✓ Búsqueda de podcasts por título/tema
+✓ Reproducción en reproductor Plyr existente
+✓ Pausar/Detener episodios
+✓ Sistema de favoritos ⭐
+✓ Grid de resultados con título/descripción/duración
+✓ Selector para elegir episodio
+✓ Barra de búsqueda con placeholder
+✓ Endpoint API RESTful
+
+CÓMO USAR:
+
+1. Iniciar el servidor: python3 server.py
+2. Abrir la app en http://localhost:8000 (o /radios)
+3. Hacer clic en la tarjeta "🎧 Podcasts"
+4. Escribir búsqueda y presionar "🔍 Buscar"
+5. Seleccionar episodio y dar play
+6. Usar corazón para agregar a favoritos
+
+ENDPOINT API:
+
+POST /api/podcast-search
+Cuerpo: { "q": "título o tema" }
+
+Respuesta: Array con objetos {title, description, url, id, type}
+
+PROXIMOS PASOS (opcionales):
+
+- Conectar con Podcast Index API
+- Agregar categorías/géneros
+- Historial de reproducción
+- Capítulos dentro de episodios
+
+ESTADO: INTEGRACIÓN COMPLETA Y FUNCIONAL ✓

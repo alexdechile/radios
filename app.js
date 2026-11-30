@@ -6,7 +6,7 @@
 const API_SERVERS = ['de1', 'de2', 'nl1', 'at1'];
 const UA = 'RadiosSketchApp/1.0';
 const STORE_KEY = 'radios_playlist';
-const APP_VERSION = '1.6.22';
+const APP_VERSION = '1.7.9';
 
 // Resolve API path relative to base path (handles /radios subpath on production)
 function getApiUrl(path) {
@@ -25,7 +25,11 @@ let searchResults = [];
 let activeQueue = 'playlist';
 let metadataInterval = null;
 let nowPlayingInterval = null;
+let currentPlayErrorHandler = null;
 let metadataTrackerKey = null; // evita arrancar el tracker dos veces para la misma estación
+let isStationSwitching = false; // protege MediaSession y WakeLock durante cambio de radio
+let consecutivePlaybackErrors = 0; // cuenta errores para auto-recuperar sin bucles infinitos
+let navDebounceTimer = null; // debounce para controles en volante / Android Auto
 
 // Screen Wake Lock
 let wakeLock = null;
@@ -100,6 +104,49 @@ function restoreLastStation() {
    compara WHATS_NEW[APP_VERSION] con la versión ya vista (radios_changelog_seen)
    y se muestra solo cuando no coinciden. */
 const WHATS_NEW = {
+  '1.7.9': {
+    items: [
+      { icon: 'fa-circle-info', text: 'La barra de "está sonando" ahora tiene un botón "Ver canción" que abre la ficha con portada, letra y detalles.' },
+      { icon: 'fa-compact-disc', text: 'Aclaramos el botón inferior de las tarjetas: ahora dice "Fijar canción en pantalla".' },
+    ],
+    tutorial: [
+      { icon: 'fa-circle-info', text: 'Toca "Ver canción" junto al nombre de la emisora para abrir la ficha de la canción en vivo.' },
+    ],
+  },
+  '1.7.8': {
+    items: [
+      { icon: 'fa-car', text: 'Corregimos los nombres de canciones cortados en Apple CarPlay y pantalla de bloqueo (especialmente con apóstrofes, tildes o símbolos).' },
+      { icon: 'fa-palette', text: 'Las tarjetas de radios que no están sonando ahora se ven ligeramente grises para destacar mejor la emisora activa.' },
+      { icon: 'fa-wrench', text: 'Corregimos fallos internos al cambiar rápido de emisora, abrir la ficha fija de canción y buscar podcasts.' },
+    ],
+    tutorial: [
+      { icon: 'fa-play', title: 'Tocar y escuchar', text: 'Toca el botón superior de cualquier radio para iniciar o detener. Navega entre radios con las flechas laterales.' },
+      { icon: 'fa-compact-disc', title: 'Ficha en pantalla', text: 'Toca el botón circular inferior para ver los detalles y letra fijos en pantalla sin cierre automático.' },
+    ],
+  },
+  '1.7.7': {
+    items: [
+      { icon: 'fa-tablet-screen-button', text: 'En la app de Android, la radio ahora sigue sonando sin cortes cuando se bloquea la pantalla de la tablet o el celular.' },
+      { icon: 'fa-bell', text: 'Nueva notificación persistente durante la reproducción en segundo plano con botón directo para detener.' },
+      { icon: 'fa-palette', text: 'Tarjetas y fondo adaptativos según la carátula de lo que está sonando, más salto automático si una emisora falla.' },
+    ],
+    tutorial: [
+      { icon: 'fa-play', title: 'Tocar y escuchar', text: 'Toca el botón superior de cualquier radio para iniciar o detener. Navega entre radios con las flechas laterales.' },
+      { icon: 'fa-lock', title: 'Pantalla bloqueada', text: 'En la app Android puedes bloquear tu tablet o celular y la música seguirá sonando; usa "Detener" en la notificación cuando quieras apagarla.' },
+    ],
+  },
+  '1.7.0': {
+    items: [
+      { icon: 'fa-table-cells-large', text: 'Toda la experiencia concentrada en las tarjetas: quitamos el reproductor superior para dar todo el protagonismo a la lista.' },
+      { icon: 'fa-play', text: 'Controles integrados en el borde de cada radio: Play/Stop arriba, anterior y siguiente a los lados.' },
+      { icon: 'fa-music', text: 'Metadatos en vivo de la canción sonando directamente dentro de la tarjeta.' },
+      { icon: 'fa-desktop', text: 'Botón inferior discreto para dejar la ficha con carátula y letra fija en pantalla sin auto-cierre.' },
+    ],
+    tutorial: [
+      { icon: 'fa-play', title: 'Tocar y escuchar', text: 'Toca el botón superior de cualquier radio para iniciar o detener. Navega entre radios con las flechas laterales.' },
+      { icon: 'fa-compact-disc', title: 'Ficha en pantalla', text: 'Toca el botón circular inferior para ver los detalles y letra fijos en pantalla sin cierre automático (ideal tablet).' },
+    ],
+  },
   '1.6.21': {
     items: [
       { icon: 'fa-sliders', text: 'Quitamos el ecualizador y los efectos de audio (Stereo Width, Surround y Bass Boost) para que escuches el sonido original de cada emisora.' },
@@ -203,11 +250,6 @@ let alarmStation = localStorage.getItem('radios_alarm_station') || 'current';
 let lastAlarmTriggeredDate = '';
 let alarmCheckerInterval = null;
 
-// News-by-voice state — EN STANDBY
-let newsEnabled = localStorage.getItem('radios_news_enabled') === 'true' && false;
-let lastNewsHour = -1;
-let newsPlaying = false;
-
 // Playlist navigation state
 let plFilterText = '';
 let plCurrentIndex = -1;
@@ -226,6 +268,7 @@ let healthCheckAborted = false;
 let lastSongInfoTitle = null;
 let songPopupTimer = null;
 let songPopupDismissTimer = null;
+let isSongPopupPinned = false;
 
 /* ── Init ── */
 async function init() {
@@ -286,6 +329,8 @@ async function init() {
   });
 
   player.on('play', () => {
+    isStationSwitching = false;
+    consecutivePlaybackErrors = 0;
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
     requestWakeLock();
     // Si la reproducción arrancó por fuera de play() (botón de Plyr tras un
@@ -298,10 +343,16 @@ async function init() {
       }
       startMetadataTracker(currentPlayingStation.uuid, currentPlayingStation.url);
     }
+    syncCardPlayingState(true);
   });
   player.on('pause', () => {
+    if (isStationSwitching) {
+      // Ignorar evento transitorio de pausa cuando se está cambiando de estación
+      return;
+    }
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     releaseWakeLock();
+    syncCardPlayingState(false);
   });
 
   // Re-acquire wake lock when returning to app
@@ -339,21 +390,45 @@ async function init() {
     if (btnPlToggle) btnPlToggle.classList.add('active');
   });
 
-  if (btnPlToggle) {
-    btnPlToggle.addEventListener('click', () => {
+  const btnHeaderPl = document.getElementById('btnHeaderPlaylist');
+  if (btnHeaderPl) {
+    btnHeaderPl.addEventListener('click', () => {
       if (sectionPlaylist && sectionPlaylist.classList.contains('hidden')) {
         tabPlaylist.click();
+        btnHeaderPl.classList.add('active');
       } else {
         tabResults.click();
+        btnHeaderPl.classList.remove('active');
+      }
+    });
+  }
+
+  const btnHeaderTimer = document.getElementById('btnHeaderTimer');
+  if (btnHeaderTimer) {
+    btnHeaderTimer.addEventListener('click', () => {
+      const modal = document.getElementById('timerModal');
+      if (modal) {
+        modal.classList.add('show');
+        if (typeof populateAlarmStations === 'function') populateAlarmStations();
+        if (typeof updateTimerModalUI === 'function') updateTimerModalUI();
       }
     });
   }
 
   // Winamp Controls
-  document.getElementById('btnPlayWinamp')?.addEventListener('click', () => player.play());
-  document.getElementById('btnPause')?.addEventListener('click', () => player.pause());
+  document.getElementById('btnPlayWinamp')?.addEventListener('click', () => {
+    isStationSwitching = false;
+    player.play();
+  });
+  document.getElementById('btnPause')?.addEventListener('click', () => {
+    isStationSwitching = false;
+    player.pause();
+  });
   document.getElementById('btnStop')?.addEventListener('click', () => {
+    isStationSwitching = false;
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     player.stop();
+    releaseWakeLock();
     const marquee = document.getElementById('radioDisplay');
     if (marquee) marquee.textContent = 'Parado';
     if (nowPlayingInterval) { clearInterval(nowPlayingInterval); nowPlayingInterval = null; }
@@ -994,13 +1069,336 @@ const PLACEHOLDER_SVG = `<svg viewBox="0 0 140 100" xmlns="http://www.w3.org/200
   <rect x="82" y="78" width="14" height="3" rx="1.5" fill="#D4C5A9"/>
 </svg>`;
 
+let lastSongCoverUrl = null;
+const cardColorCache = new Map();
+
+function rgbToHsl(r, g, b) {
+  r /= 255;
+  g /= 255;
+  b /= 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  let h = 0;
+  let s = 0;
+  const l = (max + min) / 2;
+
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+      case g: h = (b - r) / d + 2; break;
+      case b: h = (r - g) / d + 4; break;
+    }
+    h /= 6;
+  }
+  return {
+    h: Math.round(h * 360),
+    s: Math.round(s * 100),
+    l: Math.round(l * 100),
+  };
+}
+
+function getRandomPastelColor() {
+  return {
+    h: Math.floor(Math.random() * 360),
+    s: 65 + Math.floor(Math.random() * 20),
+    l: 74 + Math.floor(Math.random() * 8),
+  };
+}
+
+function extractDominantColorFromImage(imageUrl) {
+  if (!imageUrl) return Promise.resolve(null);
+  if (cardColorCache.has(imageUrl)) {
+    return Promise.resolve(cardColorCache.get(imageUrl));
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    let settled = false;
+    const finish = (color) => {
+      if (settled) return;
+      settled = true;
+      cardColorCache.set(imageUrl, color);
+      resolve(color);
+    };
+
+    const timer = setTimeout(() => finish(null), 4000);
+
+    img.onload = () => {
+      clearTimeout(timer);
+      try {
+        const size = 24;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return finish(null);
+        ctx.drawImage(img, 0, 0, size, size);
+        const data = ctx.getImageData(0, 0, size, size).data;
+
+        const buckets = Array.from({ length: 12 }, () => ({
+          weight: 0,
+          r: 0,
+          g: 0,
+          b: 0,
+        }));
+
+        for (let i = 0; i < data.length; i += 4) {
+          const a = data[i + 3];
+          if (a < 128) continue;
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          const hsl = rgbToHsl(r, g, b);
+          if (hsl.l < 8 || hsl.l > 92 || hsl.s < 12) continue;
+
+          const satNorm = hsl.s / 100;
+          const lumDist = Math.abs(hsl.l / 100 - 0.5);
+          const w = (0.35 + satNorm * 1.65) * Math.max(0.2, 1 - lumDist * 1.2);
+          const bucketIdx = Math.floor(hsl.h / 30) % 12;
+          buckets[bucketIdx].weight += w;
+          buckets[bucketIdx].r += r * w;
+          buckets[bucketIdx].g += g * w;
+          buckets[bucketIdx].b += b * w;
+        }
+
+        let best = null;
+        for (const b of buckets) {
+          if (!best || b.weight > best.weight) best = b;
+        }
+        if (!best || best.weight <= 0) return finish(null);
+
+        const avgR = Math.round(best.r / best.weight);
+        const avgG = Math.round(best.g / best.weight);
+        const avgB = Math.round(best.b / best.weight);
+        finish(rgbToHsl(avgR, avgG, avgB));
+      } catch (_) {
+        finish(null);
+      }
+    };
+
+    img.onerror = () => {
+      clearTimeout(timer);
+      finish(null);
+    };
+
+    img.src = imageUrl;
+  });
+}
+
+function applyAmbientBackgroundFromColor(color) {
+  if (!color) return;
+  const h = ((Number(color.h) || 0) % 360 + 360) % 360;
+  const rawS = Number(color.s) || 55;
+  const bgSat = Math.min(Math.max(rawS, 28), 68);
+  const root = document.documentElement;
+
+  root.style.setProperty(
+    '--ambient-page-bg',
+    `radial-gradient(circle at 50% 35%, hsla(${h}, ${bgSat}%, 20%, 0.96) 0%, hsla(${h}, ${Math.round(bgSat * 0.7)}%, 10%, 1) 65%, hsl(${h}, ${Math.round(bgSat * 0.5)}%, 6%) 100%)`
+  );
+  root.style.setProperty(
+    '--ambient-card-bg',
+    `linear-gradient(165deg, hsla(${h}, ${bgSat}%, 19%, 0.96) 0%, hsla(${h}, ${Math.round(bgSat * 0.75)}%, 11%, 0.98) 55%, hsla(${h}, ${Math.round(bgSat * 0.6)}%, 8%, 1) 100%)`
+  );
+  root.style.setProperty(
+    '--ambient-stage-bg',
+    `radial-gradient(ellipse at 50% 45%, hsla(${h}, ${Math.min(bgSat + 10, 75)}%, 36%, 0.24) 0%, transparent 72%)`
+  );
+
+  // Limpiar estilos inline planos de setDarkPastelTheme para que luzca el degradé
+  if (document.body) document.body.style.backgroundColor = '';
+  const appEl = document.getElementById('app') || document.querySelector('.app-card');
+  if (appEl) appEl.style.backgroundColor = '';
+
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', `hsl(${h}, ${Math.round(bgSat * 0.6)}%, 10%)`);
+  }
+}
+
+function clearAmbientBackground() {
+  const root = document.documentElement;
+  root.style.removeProperty('--ambient-page-bg');
+  root.style.removeProperty('--ambient-card-bg');
+  root.style.removeProperty('--ambient-stage-bg');
+}
+
+function applyColorToStationCard(card, color, source, sourceUrl = '') {
+  if (!card || !color) return;
+  const h = ((Number(color.h) || 0) % 360 + 360) % 360;
+  const rawS = Number(color.s) || 60;
+  const bgSat = Math.min(Math.max(rawS, 32), 72);
+  const accentSat = Math.min(Math.max(rawS, 55), 85);
+
+  card.style.setProperty(
+    '--card-bg',
+    `linear-gradient(160deg, hsla(${h}, ${bgSat}%, 22%, 0.94) 0%, hsla(${h}, ${Math.round(bgSat * 0.75)}%, 13%, 0.98) 100%)`
+  );
+  card.style.setProperty(
+    '--card-bg-playing',
+    `linear-gradient(160deg, hsla(${h}, ${Math.min(bgSat + 10, 82)}%, 27%, 0.96) 0%, hsla(${h}, ${bgSat}%, 15%, 0.99) 100%)`
+  );
+  card.style.setProperty('--card-border', `hsla(${h}, ${accentSat}%, 72%, 0.35)`);
+  card.style.setProperty('--card-border-playing', `hsla(${h}, ${accentSat}%, 76%, 0.85)`);
+  card.style.setProperty('--card-accent', `hsl(${h}, ${accentSat}%, 78%)`);
+  card.style.setProperty('--card-accent-soft', `hsla(${h}, ${accentSat}%, 75%, 0.16)`);
+  card.style.setProperty('--card-glow', `hsla(${h}, ${accentSat}%, 68%, 0.38)`);
+
+  card._cardColor = { h, s: rawS, l: color.l };
+  card.dataset.cardColorSource = source;
+  card.dataset.cardColorUrl = sourceUrl;
+
+  if (card.classList.contains('playing')) {
+    applyAmbientBackgroundFromColor(card._cardColor);
+  }
+}
+
+function applyRandomPastelToCard(card) {
+  if (!card) return;
+  applyColorToStationCard(card, getRandomPastelColor(), 'pastel', '');
+}
+
+function applyCardColorFromUrl(card, imageUrl, source) {
+  if (!card) return;
+  if (!imageUrl) {
+    applyRandomPastelToCard(card);
+    return;
+  }
+  if (card.dataset.cardColorSource === source && card.dataset.cardColorUrl === imageUrl) {
+    return;
+  }
+  const token = `${source}:${imageUrl}`;
+  card.dataset.pendingColorToken = token;
+
+  extractDominantColorFromImage(imageUrl).then((color) => {
+    if (!card.isConnected) return;
+    if (card.dataset.pendingColorToken !== token) return;
+    if (color) {
+      applyColorToStationCard(card, color, source, imageUrl);
+    } else {
+      applyRandomPastelToCard(card);
+    }
+  });
+}
+
+function hydrateStationCardColors(cards) {
+  if (!cards) return;
+  cards.forEach((card) => {
+    if (card.classList.contains('playing') && lastSongCoverUrl) {
+      applyCardColorFromUrl(card, lastSongCoverUrl, 'cover');
+      return;
+    }
+    const favicon = card.dataset.favicon || '';
+    if (favicon) {
+      applyCardColorFromUrl(card, favicon, 'favicon');
+    } else {
+      applyRandomPastelToCard(card);
+    }
+  });
+}
+
 function faviconError(imgEl) {
   const art = imgEl.parentNode;
   if (!art) return;
   art.innerHTML = PLACEHOLDER_SVG;
+  const card = art.closest('.station-card');
+  if (card && card.dataset.cardColorSource !== 'cover') {
+    applyRandomPastelToCard(card);
+  }
 }
 
 /* ── Render Results ── */
+function updateCardNowPlaying(songRaw, coverUrl, artist, track) {
+  const activeCard = document.querySelector('#results .station-card.playing');
+  if (!activeCard) return;
+
+  const metaTitle = activeCard.querySelector('.live-meta-title');
+  const metaArtist = activeCard.querySelector('.live-meta-artist');
+  const cardArt = activeCard.querySelector('.station-card-art');
+
+  if (coverUrl && cardArt) {
+    lastSongCoverUrl = coverUrl;
+    let img = cardArt.querySelector('img');
+    if (!img) {
+      img = document.createElement('img');
+      img.alt = 'Portada';
+      cardArt.appendChild(img);
+    }
+    img.onerror = () => {
+      const fallbackFav = activeCard.dataset.favicon || '';
+      if (fallbackFav) {
+        img.onerror = () => faviconError(img);
+        img.src = fallbackFav;
+        applyCardColorFromUrl(activeCard, fallbackFav, 'favicon');
+      } else {
+        cardArt.innerHTML = PLACEHOLDER_SVG;
+        applyRandomPastelToCard(activeCard);
+      }
+    };
+    img.src = coverUrl;
+    img.style.display = 'block';
+    const placeholder = cardArt.querySelector('.placeholder-icon');
+    if (placeholder) placeholder.style.display = 'none';
+    applyCardColorFromUrl(activeCard, coverUrl, 'cover');
+  }
+
+  let cleanArtist = artist || '';
+  let cleanTrack = track || '';
+  if (!cleanArtist && !cleanTrack && songRaw) {
+    const parsed = splitTrackTitle(songRaw);
+    cleanArtist = parsed.artist;
+    cleanTrack = parsed.song || songRaw.trim();
+  }
+
+  if (metaTitle) {
+    const textToShow = cleanTrack || songRaw || 'En vivo';
+    metaTitle.textContent = textToShow;
+    metaTitle.title = textToShow;
+  }
+  if (metaArtist) {
+    const artistToShow = cleanArtist || (activeCard.dataset.name || '');
+    metaArtist.textContent = artistToShow;
+    metaArtist.style.display = artistToShow ? 'block' : 'none';
+  }
+}
+
+function syncCardPlayingState(isPlaying) {
+  let activePlayingCard = null;
+  document.querySelectorAll('#results .station-card').forEach(card => {
+    const isThis = isPlaying && currentPlayingStation && (
+      (card.dataset.url && card.dataset.url === currentPlayingStation.url) ||
+      (card.dataset.uuid && card.dataset.uuid === currentPlayingStation.uuid)
+    );
+    card.classList.toggle('playing', !!isThis);
+    if (isThis) activePlayingCard = card;
+    const playIcon = card.querySelector('.btn-card-playstop i');
+    if (playIcon) playIcon.className = isThis ? 'fas fa-stop' : 'fas fa-play';
+    const playBtn = card.querySelector('.btn-card-playstop');
+    if (playBtn) playBtn.title = isThis ? 'Detener' : 'Reproducir';
+  });
+  if (isPlaying && activePlayingCard && activePlayingCard._cardColor) {
+    applyAmbientBackgroundFromColor(activePlayingCard._cardColor);
+  } else if (!isPlaying) {
+    clearAmbientBackground();
+  }
+}
+
+function openSongPopupPinned(url, name) {
+  isSongPopupPinned = true;
+  clearTimeout(songPopupTimer);
+  clearTimeout(songPopupDismissTimer);
+
+  if (lastSongInfoTitle) {
+    fetchSongInfo(lastSongInfoTitle, { forceOpen: true });
+  } else {
+    const stationName = name || (currentPlayingStation && currentPlayingStation.name) || 'Radio en vivo';
+    showSongPopup(buildFallbackSongData(stationName));
+  }
+}
+
 function renderResults(stations, isAppend = false) {
   const container = document.getElementById('results');
 
@@ -1035,6 +1433,9 @@ function renderResults(stations, isAppend = false) {
     const bitrate = s.bitrate || '';
     const codec = s.codec || '';
     const inPl = playlist.some((p) => (uuid && p.uuid === uuid) || (url && p.url === url));
+    const isThisPlaying = player && player.playing && currentPlayingStation && (
+      (url && currentPlayingStation.url === url) || (uuid && currentPlayingStation.uuid === uuid)
+    );
 
     const tagList = tags ? tags.split(',').map(t => t.trim()).filter(Boolean).slice(0, 3) : [];
     const badgeHtml = [
@@ -1044,8 +1445,8 @@ function renderResults(stations, isAppend = false) {
     ].filter(Boolean).join('');
 
     return `
-      <div class="station-card ${s.is_web ? 'web-result' : ''}" 
-        data-url="${escAttr(url)}" 
+      <div class="station-card ${s.is_web ? 'web-result' : ''} ${isThisPlaying ? 'playing' : ''}"
+        data-url="${escAttr(url)}"
         data-uuid="${escAttr(uuid)}" 
         data-name="${escAttr(name)}"
         data-tags="${escAttr(tags)}"
@@ -1054,6 +1455,24 @@ function renderResults(stations, isAppend = false) {
         data-bitrate="${escAttr(bitrate)}"
         data-codec="${escAttr(codec)}"
       >
+        <!-- Control superior: Play / Stop -->
+        <button class="card-edge-btn card-edge-top btn-card-playstop" title="${isThisPlaying ? 'Detener' : 'Reproducir'}">
+          <i class="fas ${isThisPlaying ? 'fa-stop' : 'fa-play'}"></i>
+        </button>
+
+        <!-- Favorito en esquina superior -->
+        <button class="card-corner-fav ${inPl ? 'is-fav' : ''}" title="${inPl ? 'Quitar de favoritos' : 'Agregar a favoritos'}">
+          <i class="fas fa-heart"></i>
+        </button>
+
+        <!-- Controles laterales: Anterior / Siguiente -->
+        <button class="card-edge-btn card-edge-left btn-card-prev" title="Radio anterior">
+          <i class="fas fa-backward-step"></i>
+        </button>
+        <button class="card-edge-btn card-edge-right btn-card-next" title="Radio siguiente">
+          <i class="fas fa-forward-step"></i>
+        </button>
+
         <div class="station-card-art">
           ${favicon
             ? `<img src="${escAttr(favicon)}" alt="" loading="lazy" onerror="faviconError(this)">`
@@ -1062,22 +1481,29 @@ function renderResults(stations, isAppend = false) {
         </div>
         <div class="station-card-body">
           <div class="station-name-row">
-            <button class="btn-play-card" title="Reproducir"><i class="fas fa-play"></i></button>
             <div class="station-name">
               ${escHtml(name)}
               <span class="health-badge checking" title="Verificando..."><i class="fas fa-spinner fa-spin"></i></span>
             </div>
           </div>
+
+          <!-- Metadatos de la canción en vivo dentro de la tarjeta -->
+          <div class="station-live-meta">
+            <span class="live-meta-icon"><i class="fas fa-compact-disc"></i></span>
+            <div class="live-meta-text">
+              <span class="live-meta-title">${isThisPlaying && lastSongInfoTitle ? escHtml(lastSongInfoTitle) : 'Transmisión en directo'}</span>
+              <span class="live-meta-artist" style="${isThisPlaying && currentPlayingStation ? 'display:block;' : 'display:none;'}">${isThisPlaying && currentPlayingStation ? escHtml(currentPlayingStation.name) : ''}</span>
+            </div>
+          </div>
+
           ${tagList.length ? `<div class="station-tags">${escHtml(tagList.join(', '))}</div>` : ''}
           <div class="station-card-badges">${badgeHtml}</div>
         </div>
-        <div class="station-card-footer">
-          ${inPl
-            ? `<button class="btn-add-card is-fav" title="Quitar de playlist"><i class="fas fa-heart"></i></button>`
-            : `<button class="btn-add-card" title="Agregar a playlist"><i class="fas fa-plus"></i></button>`
-          }
-          <button class="btn-dismiss-card" title="Descartar"><i class="fas fa-eye-slash"></i></button>
-        </div>
+
+        <!-- Control inferior discreto sin texto: fija el modal de Está Sonando -->
+        <button class="card-edge-btn card-edge-bottom btn-card-modal" title="Fijar canción en pantalla" aria-label="Fijar canción en pantalla">
+          <i class="fas fa-compact-disc"></i>
+        </button>
       </div>
     `;
   }).join('');
@@ -1092,6 +1518,7 @@ function renderResults(stations, isAppend = false) {
     </div>` : '';
 
   container.innerHTML = filterBar + cardsHtml;
+  hydrateStationCardColors(container.querySelectorAll('.station-card'));
 }
 
 /* ── Health Check ── */
@@ -1226,11 +1653,20 @@ let mediaSessionActionsSetup = false;
 function setupMediaSessionActions() {
   if (mediaSessionActionsSetup || !('mediaSession' in navigator)) return;
   mediaSessionActionsSetup = true;
-  navigator.mediaSession.setActionHandler('play', () => player.play());
-  navigator.mediaSession.setActionHandler('pause', () => player.pause());
-  navigator.mediaSession.setActionHandler('previoustrack', () => document.getElementById('btnPrev')?.click());
-  navigator.mediaSession.setActionHandler('nexttrack', () => document.getElementById('btnNext')?.click());
-  navigator.mediaSession.setActionHandler('stop', () => player.pause());
+  navigator.mediaSession.setActionHandler('play', () => {
+    isStationSwitching = false;
+    player.play();
+  });
+  navigator.mediaSession.setActionHandler('pause', () => {
+    isStationSwitching = false;
+    player.pause();
+  });
+  navigator.mediaSession.setActionHandler('previoustrack', () => playPrev());
+  navigator.mediaSession.setActionHandler('nexttrack', () => playNext());
+  navigator.mediaSession.setActionHandler('stop', () => {
+    isStationSwitching = false;
+    player.pause();
+  });
 }
 
 /* ── Deep link por alias de administrador ──
@@ -1505,6 +1941,14 @@ function play(url, name, uuid) {
   const favicon = sData ? sData.favicon || '' : '';
   currentPlayingStation = { url, name, uuid, favicon };
   saveLastStation(currentPlayingStation);
+
+  // Sincronizar plCurrentIndex para que playNext/playPrev continúen desde esta estación exacta
+  const filtered = getFilteredPlaylist();
+  const cIdx = findStationIndexInList(filtered, currentPlayingStation);
+  if (cIdx !== -1) {
+    plCurrentIndex = cIdx;
+  }
+
   // Evitar que el popup muestre metadata de la estación anterior.
   lastSongInfoTitle = null;
   updateMediaSession(currentPlayingStation);
@@ -1516,16 +1960,22 @@ function play(url, name, uuid) {
   if (metadataInterval) clearInterval(metadataInterval);
 
   // Remove playing state from all, then highlight matching card
-  document.querySelectorAll('.station-card.playing, .pl-item.playing')
-    .forEach((el) => el.classList.remove('playing'));
-  document.querySelectorAll(`.station-card[data-url="${escAttr(url)}"], .pl-item[data-url="${escAttr(url)}"]`)
-    .forEach((el) => el.classList.add('playing'));
+  document.querySelectorAll('.station-card, .pl-item').forEach((el) => {
+    const matches = (url && el.dataset.url === url) || (uuid && el.dataset.uuid === uuid);
+    el.classList.toggle('playing', !!matches);
+  });
+  const activePlayingEl = document.querySelector('#results .station-card.playing');
+  if (activePlayingEl && activePlayingEl._cardColor) {
+    applyAmbientBackgroundFromColor(activePlayingEl._cardColor);
+  }
 
   // Update Display immediately for feedback
+  lastSongCoverUrl = null;
   const display = document.getElementById('radioDisplay');
   if (display) {
     display.textContent = `*** ${name || 'Sintonizando...'} ***`;
   }
+  updateCardNowPlaying('Sintonizando transmisión...', null, name, '');
   if (typeof window.htmxNowPlayingUpdate === 'function' && url) {
     const favicon = (currentPlayingStation && currentPlayingStation.favicon) || '';
     window.htmxNowPlayingUpdate(url, name, favicon);
@@ -1540,6 +1990,26 @@ function play(url, name, uuid) {
   const finalUrl = useProxy ? getApiUrl(`/proxy?url=${encodeURIComponent(url)}`) : url;
   console.log('[PLAY] finalUrl=%s proxied=%s', finalUrl, useProxy ? 'yes' : 'no');
 
+  // Marcamos cambio de estación para proteger MediaSession y WakeLock en segundo plano (Android Auto)
+  isStationSwitching = true;
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+  requestWakeLock();
+
+  // Limpiar cualquier handler de error previo antes de abortar el stream anterior
+  if (audio && currentPlayErrorHandler) {
+    audio.removeEventListener('error', currentPlayErrorHandler);
+    currentPlayErrorHandler = null;
+  }
+
+  // Abortar limpia e inmediatamente el stream previo para no agotar el límite de 6 sockets por host en Chrome
+  if (audio) {
+    try {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    } catch (_) {}
+  }
+
   if (useProxy) {
     // Same-origin. No forzamos CORS.
     audio.removeAttribute('crossOrigin');
@@ -1551,11 +2021,35 @@ function play(url, name, uuid) {
   audio.src = finalUrl;
   audio.load();
 
-  audio.addEventListener('error', function onPlayError() {
+  const onPlayError = function () {
+    if (currentPlayErrorHandler === onPlayError) {
+      currentPlayErrorHandler = null;
+    }
+    // Ignorar errores de una estación anterior ya reemplazada
+    if (!currentPlayingStation || currentPlayingStation.url !== url) return;
     console.error('[PLAY] audio error code=%d message=%s', this.error ? this.error.code : '?', this.error ? this.error.message : 'unknown');
-    audio.removeEventListener('error', onPlayError);
+    isStationSwitching = false;
     handlePlaybackError();
-  }, { once: true });
+
+    // Si falló durante navegación o reproducción continua, auto-recuperar con la siguiente radio
+    if (consecutivePlaybackErrors < 3) {
+      consecutivePlaybackErrors++;
+      console.warn(`[PLAY] Falló emisión de "${name}". Auto-sintonizando siguiente (intento ${consecutivePlaybackErrors}/3)...`);
+      if (typeof showToast === 'function') {
+        showToast(`⚠️ "${name || 'Radio'}" no disponible, buscando siguiente...`);
+      }
+      setTimeout(() => {
+        if (currentPlayingStation && currentPlayingStation.url === url) {
+          playNext();
+        }
+      }, 1200);
+    } else {
+      consecutivePlaybackErrors = 0;
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+    }
+  };
+  currentPlayErrorHandler = onPlayError;
+  audio.addEventListener('error', onPlayError, { once: true });
 
   audio.addEventListener('canplay', () => {
     console.log('[PLAY] canplay event fired for %s', name);
@@ -1564,6 +2058,10 @@ function play(url, name, uuid) {
   // Play
   player.play().then(() => {
     console.log('[PLAY] playback started for %s', name);
+    isStationSwitching = false;
+    consecutivePlaybackErrors = 0;
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+    requestWakeLock();
     if (url) {
       startMetadataTracker(uuid, url);
       // HTMX: notificar al panel "Ahora Suena" con la estación activa
@@ -1574,6 +2072,11 @@ function play(url, name, uuid) {
     }
   }).catch((err) => {
     console.error('[PLAY] playback error:', err);
+    if (err.name === 'AbortError') {
+      // Ignorar: abortado porque el usuario cambió rápidamente a otra estación
+      return;
+    }
+    isStationSwitching = false;
     if (err.name === 'NotAllowedError') {
       hideSongPopup();
       lastSongInfoTitle = null;
@@ -1640,22 +2143,26 @@ async function startMetadataTracker(uuid, stationUrl) {
   // Fetch now-playing track info from our server endpoint
   const fetchNowPlaying = async () => {
     if (!stationUrl) return;
+    if (!currentPlayingStation || currentPlayingStation.url !== stationUrl) return;
     try {
       const res = await fetch(getApiUrl(`/api/nowplaying?url=${encodeURIComponent(stationUrl)}`));
+      if (!currentPlayingStation || currentPlayingStation.url !== stationUrl) return;
       if (res.ok) {
         const data = await res.json();
-        if (data && data.title && trackEl && trackText) {
-          const previousTitle = trackText.textContent;
-          trackText.textContent = data.title;
-          trackEl.classList.remove('hidden');
-          if (currentPlayingStation) {
-            const station = { name: currentPlayingStation.name, favicon: currentPlayingStation.favicon || '' };
-            updateMediaSession(station, data.title);
-          }
+        if (!currentPlayingStation || currentPlayingStation.url !== stationUrl) return;
+        if (data && data.title) {
+          const previousTitle = trackText ? trackText.textContent : '';
+          if (trackText) trackText.textContent = data.title;
+          if (trackEl) trackEl.classList.remove('hidden');
+          const station = { name: currentPlayingStation.name, favicon: currentPlayingStation.favicon || '' };
+          updateMediaSession(station, data.title);
           if (data.title !== previousTitle && data.title !== lastSongInfoTitle) {
             fetchSongInfo(data.title);
           }
           applySongTheme(data.title);
+
+          // Actualizar metadatos dentro de la tarjeta activa
+          updateCardNowPlaying(data.title, null, null, null);
         } else if (trackEl) {
           trackEl.classList.add('hidden');
         }
@@ -1717,30 +2224,83 @@ function onResultsClick(e) {
   const uuid = card.dataset.uuid;
 
   if (btn) {
-    if (btn.classList.contains('btn-add-card') && !btn.classList.contains('is-fav')) {
-      addToPlaylist({
-        uuid: card.dataset.uuid,
-        name: card.dataset.name,
-        url: card.dataset.url,
-        favicon: card.dataset.favicon || '',
-        tags: card.dataset.tags || '',
-        country: card.dataset.country || '',
-        bitrate: card.dataset.bitrate || '',
-        codec: card.dataset.codec || '',
-      });
+    // Botón superior Play / Stop
+    if (btn.closest('.btn-card-playstop')) {
+      const isThisPlaying = player && player.playing && currentPlayingStation && (
+        (url && currentPlayingStation.url === url) || (uuid && currentPlayingStation.uuid === uuid)
+      );
+      if (isThisPlaying) {
+        player.pause();
+        card.classList.remove('playing');
+        const icon = card.querySelector('.btn-card-playstop i');
+        if (icon) icon.className = 'fas fa-play';
+        btn.title = 'Reproducir';
+        return;
+      } else {
+        document.querySelectorAll('#results .station-card.playing').forEach(el => {
+          el.classList.remove('playing');
+          const ic = el.querySelector('.btn-card-playstop i');
+          if (ic) ic.className = 'fas fa-play';
+        });
+        card.classList.add('playing');
+        const icon = card.querySelector('.btn-card-playstop i');
+        if (icon) icon.className = 'fas fa-stop';
+        btn.title = 'Detener';
+        play(url, name, uuid);
+        return;
+      }
+    }
+
+    // Botón lateral Atrás
+    if (btn.closest('.btn-card-prev')) {
+      playPrev();
       return;
     }
-    if (btn.classList.contains('btn-add-card') && btn.classList.contains('is-fav')) {
-      removeFromPlaylist(card.dataset.uuid);
+
+    // Botón lateral Siguiente
+    if (btn.closest('.btn-card-next')) {
+      playNext();
       return;
     }
+
+    // Botón inferior discreto: Modal Está Sonando fijo
+    if (btn.closest('.btn-card-modal')) {
+      openSongPopupPinned(url, name);
+      return;
+    }
+
+    // Favoritos (esquina superior o botón legacy)
+    const favBtn = btn.closest('.card-corner-fav') || (btn.classList.contains('btn-add-card') ? btn : null);
+    if (favBtn) {
+      const isFav = favBtn.classList.contains('is-fav');
+      if (isFav) {
+        removeFromPlaylist(card.dataset.uuid || card.dataset.url);
+        favBtn.classList.remove('is-fav');
+        favBtn.title = 'Agregar a favoritos';
+      } else {
+        addToPlaylist({
+          uuid: card.dataset.uuid,
+          name: card.dataset.name,
+          url: card.dataset.url,
+          favicon: card.dataset.favicon || '',
+          tags: card.dataset.tags || '',
+          country: card.dataset.country || '',
+          bitrate: card.dataset.bitrate || '',
+          codec: card.dataset.codec || '',
+        });
+        favBtn.classList.add('is-fav');
+        favBtn.title = 'Quitar de favoritos';
+      }
+      return;
+    }
+
     if (btn.classList.contains('btn-dismiss-card')) {
       card.remove();
       return;
     }
   }
 
-  document.querySelectorAll('.station-card.playing').forEach(el => el.classList.remove('playing'));
+  document.querySelectorAll('#results .station-card.playing').forEach(el => el.classList.remove('playing'));
   card.classList.add('playing');
   play(url, name, uuid);
 }
@@ -2071,6 +2631,7 @@ function playlistShuffle() {
 function playPlItem(filteredIdx) {
   const filtered = getFilteredPlaylist();
   if (filteredIdx < 0 || filteredIdx >= filtered.length) return;
+  plCurrentIndex = filteredIdx;
   const s = filtered[filteredIdx];
   if (!s || !s.url) return;
   play(s.url, s.name, s.uuid);
@@ -2078,48 +2639,147 @@ function playPlItem(filteredIdx) {
   document.querySelectorAll('.pl-item').forEach((el) => el.classList.remove('playing'));
   const targetUuid = s.uuid || s.stationuuid;
   if (targetUuid) {
-    const matching = document.querySelector(`.pl-item[data-uuid="${CSS.escape(targetUuid)}"]`);
-    if (matching) matching.classList.add('playing');
+    try {
+      const matching = document.querySelector(`.pl-item[data-uuid="${CSS.escape(targetUuid)}"]`);
+      if (matching) matching.classList.add('playing');
+    } catch (_) {}
   }
+}
+
+function normalizeStreamUrl(u) {
+  if (!u || typeof u !== 'string') return '';
+  return u.replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase();
+}
+
+function findStationIndexInList(list, current) {
+  if (!list || !list.length || !current) return -1;
+  const curUuid = current.uuid || current.stationuuid || '';
+  const curUrl = normalizeStreamUrl(current.url);
+  const curName = (current.name || '').trim().toLowerCase();
+
+  // 1. Coincidencia por UUID
+  if (curUuid) {
+    const idx = list.findIndex(s => {
+      const u = s.uuid || s.stationuuid || '';
+      return u && u === curUuid;
+    });
+    if (idx !== -1) return idx;
+  }
+
+  // 2. Coincidencia por URL normalizada
+  if (curUrl) {
+    const idx = list.findIndex(s => s.url && normalizeStreamUrl(s.url) === curUrl);
+    if (idx !== -1) return idx;
+  }
+
+  // 3. Coincidencia por nombre
+  if (curName) {
+    const idx = list.findIndex(s => (s.name || '').trim().toLowerCase() === curName);
+    if (idx !== -1) return idx;
+  }
+
+  return -1;
+}
+
+function findStationIndexInCards(cards, current) {
+  if (!cards || !cards.length) return -1;
+  // 1. Por clase playing en el DOM
+  let idx = cards.findIndex(c => c.classList.contains('playing'));
+  if (idx !== -1) return idx;
+
+  if (!current) return -1;
+  const curUuid = current.uuid || current.stationuuid || '';
+  const curUrl = normalizeStreamUrl(current.url);
+  const curName = (current.name || '').trim().toLowerCase();
+
+  // 2. Por UUID
+  if (curUuid) {
+    idx = cards.findIndex(c => c.dataset.uuid && c.dataset.uuid === curUuid);
+    if (idx !== -1) return idx;
+  }
+
+  // 3. Por URL normalizada
+  if (curUrl) {
+    idx = cards.findIndex(c => c.dataset.url && normalizeStreamUrl(c.dataset.url) === curUrl);
+    if (idx !== -1) return idx;
+  }
+
+  // 4. Por nombre
+  if (curName) {
+    idx = cards.findIndex(c => (c.dataset.name || '').trim().toLowerCase() === curName);
+    if (idx !== -1) return idx;
+  }
+
+  return -1;
 }
 
 function playNext() {
-  if (activeQueue === 'results' && searchResults.length > 0) {
-    let idx = searchResults.findIndex(s => s.url === currentPlayingStation?.url);
-    let nextIdx = idx + 1;
-    if (nextIdx >= searchResults.length) nextIdx = 0;
-    const nextStation = searchResults[nextIdx];
-    if (nextStation) {
-      play(nextStation.url, nextStation.name, nextStation.uuid);
-    }
-  } else {
-    const filtered = getFilteredPlaylist();
-    if (!filtered.length) return;
-    if (plCurrentIndex < 0) { playlistPlayAll(); return; }
-    plCurrentIndex++;
-    if (plCurrentIndex >= filtered.length) plCurrentIndex = 0;
-    const idx = plShuffled ? plShuffleOrder[plCurrentIndex] : plCurrentIndex;
-    playPlItem(idx);
-  }
+  if (navDebounceTimer) clearTimeout(navDebounceTimer);
+  navDebounceTimer = setTimeout(() => {
+    _doNavigateStation(1);
+  }, 100);
 }
 
 function playPrev() {
-  if (activeQueue === 'results' && searchResults.length > 0) {
-    let idx = searchResults.findIndex(s => s.url === currentPlayingStation?.url);
-    let prevIdx = idx - 1;
-    if (prevIdx < 0) prevIdx = searchResults.length - 1;
-    const prevStation = searchResults[prevIdx];
-    if (prevStation) {
-      play(prevStation.url, prevStation.name, prevStation.uuid);
+  if (navDebounceTimer) clearTimeout(navDebounceTimer);
+  navDebounceTimer = setTimeout(() => {
+    _doNavigateStation(-1);
+  }, 100);
+}
+
+function _doNavigateStation(direction) {
+  const cards = Array.from(document.querySelectorAll('#results .station-card'));
+  const filtered = getFilteredPlaylist();
+
+  // Preferir tarjetas si activeQueue es results y hay tarjetas visibles
+  const preferCards = activeQueue === 'results' && cards.length > 0;
+
+  if (preferCards) {
+    let idx = findStationIndexInCards(cards, currentPlayingStation);
+    if (idx !== -1) {
+      const nextIdx = (idx + direction + cards.length) % cards.length;
+      const nextCard = cards[nextIdx];
+      if (nextCard) {
+        nextCard.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        play(nextCard.dataset.url, nextCard.dataset.name, nextCard.dataset.uuid);
+        return;
+      }
     }
-  } else {
-    const filtered = getFilteredPlaylist();
-    if (!filtered.length) return;
-    if (plCurrentIndex < 0) { playlistPlayAll(); return; }
-    plCurrentIndex--;
-    if (plCurrentIndex < 0) plCurrentIndex = filtered.length - 1;
-    const idx = plShuffled ? plShuffleOrder[plCurrentIndex] : plCurrentIndex;
-    playPlItem(idx);
+  }
+
+  // Si no o si no se encontró en tarjetas, navegar en la lista curada/favoritos
+  if (filtered.length > 0) {
+    let idx = findStationIndexInList(filtered, currentPlayingStation);
+    if (idx === -1 && plCurrentIndex >= 0 && plCurrentIndex < filtered.length) {
+      idx = plCurrentIndex;
+    }
+    let targetIdx;
+    if (idx === -1) {
+      targetIdx = direction > 0 ? 0 : filtered.length - 1;
+    } else {
+      if (plShuffled && Array.isArray(plShuffleOrder) && plShuffleOrder.length === filtered.length) {
+        let orderIdx = plShuffleOrder.indexOf(idx);
+        if (orderIdx === -1) orderIdx = 0;
+        const nextOrderIdx = (orderIdx + direction + plShuffleOrder.length) % plShuffleOrder.length;
+        targetIdx = plShuffleOrder[nextOrderIdx];
+      } else {
+        targetIdx = (idx + direction + filtered.length) % filtered.length;
+      }
+    }
+    plCurrentIndex = targetIdx;
+    playPlItem(targetIdx);
+    return;
+  }
+
+  // Fallback si la playlist estuviese vacía pero hay tarjetas en pantalla
+  if (cards.length > 0) {
+    let idx = findStationIndexInCards(cards, currentPlayingStation);
+    let targetIdx = idx === -1 ? (direction > 0 ? 0 : cards.length - 1) : (idx + direction + cards.length) % cards.length;
+    const nextCard = cards[targetIdx];
+    if (nextCard) {
+      nextCard.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      play(nextCard.dataset.url, nextCard.dataset.name, nextCard.dataset.uuid);
+    }
   }
 }
 
@@ -2693,7 +3353,6 @@ function initTimerAndAlarm() {
   alarmCheckerInterval = setInterval(() => {
     checkAlarm();
     updateSleepCountdown();
-    // checkNewsHour(); — EN STANDBY
   }, 1000);
 
   // Update initial UI state
@@ -2928,155 +3587,7 @@ function triggerAlarm() {
   }
 }
 
-/* ── Noticias por Voz ── */
-const POSITIVE_PHRASES = [
-  "Recuerda que cada día es una nueva oportunidad para ser feliz.",
-  "La música es el alma de la vida. Sigue disfrutando.",
-  "Que tengas un excelente día, lleno de buenas vibras.",
-  "Sonríe, que la vida es bella y siempre hay razones para celebrar.",
-  "Agradece cada momento, porque la felicidad está en las pequeñas cosas.",
-  "Nunca es tarde para tener un buen día. El momento es ahora.",
-  "La vida es como la música: a veces suave, a veces intensa, siempre hermosa.",
-  "Respira profundo, suelta lo que no suma y disfruta el presente.",
-  "Hoy es un buen día para ser feliz. Tú decides.",
-  "La alegría está más cerca de lo que crees. Solo basta una buena canción.",
-  "Cree en ti, porque todo lo que sueñas puede hacerse realidad.",
-  "Cada canción tiene una historia, y hoy la tuya apenas comienza.",
-  "Lo mejor de la vida aún está por venir. Disfruta el viaje.",
-  "Que la música y las buenas noticias te acompañen siempre.",
-  "No olvides que eres más fuerte de lo que crees. Sigue adelante.",
-  "Hoy es un gran día para regalar una sonrisa. Empieza por ti.",
-  "La vida no espera, pero siempre te da una nueva oportunidad.",
-  "La felicidad no es un destino, es la forma en que viajas.",
-  "Que tu corazón encuentre paz en cada nota musical.",
-  "El mejor momento para ser feliz es ahora. Aprovéchalo.",
-];
 
-function getRandomPositivePhrase() {
-  return POSITIVE_PHRASES[Math.floor(Math.random() * POSITIVE_PHRASES.length)];
-}
-
-function initNewsFeature() {
-  const btnToggle = document.getElementById('btnToggleNews');
-  const statusDiv = document.getElementById('newsStatus');
-
-  if (btnToggle) {
-    btnToggle.textContent = newsEnabled ? 'Desactivar' : 'Activar';
-    btnToggle.classList.toggle('active', newsEnabled);
-
-    btnToggle.addEventListener('click', () => {
-      newsEnabled = !newsEnabled;
-      localStorage.setItem('radios_news_enabled', newsEnabled ? 'true' : 'false');
-      btnToggle.textContent = newsEnabled ? 'Desactivar' : 'Activar';
-      btnToggle.classList.toggle('active', newsEnabled);
-      if (statusDiv) {
-        statusDiv.innerHTML = newsEnabled
-          ? '<span class="news-active">📰 Próximo noticiero a las :00 o :30 (08:30-18:00).</span>'
-          : '<span>Noticias desactivadas.</span>';
-        statusDiv.classList.toggle('active', newsEnabled);
-      }
-    });
-  }
-
-  if (statusDiv) {
-    if (newsEnabled) {
-      statusDiv.innerHTML = '<span class="news-active">📰 Próximo noticiero a las :00 o :30 (08:30-18:00).</span>';
-      statusDiv.classList.add('active');
-    }
-  }
-}
-
-function checkNewsHour() {
-  if (!newsEnabled) return;
-  if (newsPlaying) return;
-  if (!currentPlayingStation) return;
-  if (!player || !player.playing) return;
-
-  const now = new Date();
-  const hour = now.getHours();
-  const min = now.getMinutes();
-
-  // Solo entre 08:30 y 18:00 hora chilena
-  const totalMin = hour * 60 + min;
-  if (totalMin < 510 || totalMin > 1080) return; // 08:30 → 18:00
-
-  // Solo a las :00 y :30
-  const isSlot = (min === 0 || min === 30);
-  if (!isSlot) return;
-
-  const daySlot = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${hour}-${min}`;
-  if (lastNewsHour !== daySlot) {
-    lastNewsHour = daySlot;
-    triggerNews();
-  }
-}
-
-function duckRadio(shouldDuck) {
-  const audio = document.getElementById('audioPlayer');
-  if (audio) audio.volume = shouldDuck ? 0.12 : 1.0;
-}
-
-async function triggerNews() {
-  if (!currentPlayingStation) return;
-
-  try {
-    const res = await fetch(getApiUrl('/api/news'));
-    if (!res.ok) return;
-    const data = await res.json();
-    let text = data.text || '';
-    if (!text) return;
-
-    // Append musical sign-off
-    const titleEl = document.querySelector('.htmx-np-title');
-    const stationEl = document.querySelector('.htmx-np-station');
-    let signoff = '';
-
-    if (titleEl && stationEl) {
-      const song = titleEl.textContent.trim();
-      const station = stationEl.textContent.trim();
-      const validStation = station && station !== 'Radios App';
-      const validSong = song && song !== 'Selecciona una emisora para comenzar' && !isGenericOrArtifactTitle(song);
-
-      if (validSong && validStation) {
-        const parts = song.split(' - ');
-        if (parts.length >= 2) {
-          signoff = ` Sigamos escuchando a ${parts[0]} con ${parts.slice(1).join(' - ')}, en ${station}.`;
-        } else {
-          signoff = ` Sigamos escuchando "${song}", en ${station}.`;
-        }
-      } else if (validStation) {
-        signoff = ` Sigamos escuchando ${station}.`;
-      } else if (currentPlayingStation?.name) {
-        signoff = ` Sigamos escuchando ${currentPlayingStation.name}.`;
-      }
-    } else if (currentPlayingStation?.name) {
-      signoff = ` Sigamos escuchando ${currentPlayingStation.name}.`;
-    }
-
-    if (signoff) {
-      text += signoff;
-    }
-
-    // Add random positive phrase
-    text += ' ' + getRandomPositivePhrase();
-
-    newsPlaying = true;
-
-    duckRadio(true);
-
-    // Use Web Audio API to play TTS (more reliable on iOS Safari)
-    playTTSWithWebAudio(text);
-  } catch (e) {
-    duckRadio(false);
-    newsPlaying = false;
-  }
-}
-
-async function playTTSWithWebAudio(text) {
-  // TTS por Web Audio retirado junto con el ecualizador y los efectos.
-  duckRadio(false);
-  newsPlaying = false;
-}
 
 function isGenericOrArtifactTitle(title) {
   if (!title) return true;
@@ -3217,6 +3728,8 @@ function setDarkPastelTheme(theme) {
   root.style.setProperty('--bg-soft', theme.soft);
   if (theme.border) root.style.setProperty('--border', theme.border);
 
+  if (root.style.getPropertyValue('--ambient-page-bg')) return;
+
   if (document.body) {
     document.body.style.backgroundColor = theme.page;
   }
@@ -3272,11 +3785,29 @@ async function fetchSongInfo(title, options = {}) {
   try {
     const res = await fetch(getApiUrl(`/api/songinfo?title=${encodeURIComponent(title)}`));
     if (!res.ok) return;
+    if (lastSongInfoTitle !== title) return;
     const data = await res.json();
+    if (lastSongInfoTitle !== title) return;
     const hasData = data && !data.error &&
       (data.artist || data.genre || data.album || data.track);
     if (!hasData) return;
     applySongTheme(data.track || data.raw_title || title);
+    if (!data.thumbnail) {
+      lastSongCoverUrl = null;
+      const activeCard = document.querySelector('#results .station-card.playing');
+      if (activeCard && activeCard.dataset.cardColorSource === 'cover') {
+        const cardArt = activeCard.querySelector('.station-card-art');
+        const fav = activeCard.dataset.favicon || '';
+        if (fav && cardArt) {
+          cardArt.innerHTML = `<img src="${escAttr(fav)}" alt="" loading="lazy" onerror="faviconError(this)">`;
+          applyCardColorFromUrl(activeCard, fav, 'favicon');
+        } else {
+          if (cardArt) cardArt.innerHTML = PLACEHOLDER_SVG;
+          applyRandomPastelToCard(activeCard);
+        }
+      }
+    }
+    updateCardNowPlaying(data.raw_title || title, data.thumbnail, data.artist, data.track);
     showSongPopup(data);
   } catch (_) {}
 }
@@ -3368,6 +3899,254 @@ function renderSongPopupAlbumSection(data) {
 
 registerSongPopupSection('album', renderSongPopupAlbumSection);
 
+/* ── Sección inteligente: qué está tocando la radio curada más parecida ── */
+const similarCuratedCache = new Map();
+const SIMILAR_CURATED_TTL_MS = 45000;
+
+function findCurrentStationMetadata() {
+  if (!currentPlayingStation) return {};
+  const { uuid, url, name } = currentPlayingStation;
+  const pools = [];
+  if (typeof playlist !== 'undefined' && Array.isArray(playlist)) pools.push(playlist);
+  if (typeof searchResults !== 'undefined' && Array.isArray(searchResults)) pools.push(searchResults);
+
+  for (const list of pools) {
+    const match = list.find((s) =>
+      (uuid && (s.stationuuid === uuid || s.uuid === uuid)) ||
+      (url && (s.url_resolved === url || s.url === url))
+    );
+    if (match) {
+      return {
+        uuid: uuid || match.stationuuid || match.uuid || '',
+        url: url || match.url_resolved || match.url || '',
+        name: name || match.name || '',
+        tags: match.tags || '',
+        country: match.country || '',
+        language: match.language || '',
+      };
+    }
+  }
+  return { uuid: uuid || '', url: url || '', name: name || '' };
+}
+
+function renderSimilarCuratedCardContent(body, payload) {
+  if (!payload || !payload.station) {
+    body.innerHTML = `<div class="sp-similar-empty">${escHtml(payload?.reason || 'No se encontró otra radio curada para comparar.')}</div>`;
+    return;
+  }
+  const st = payload.station;
+  const nowText = payload.now_playing
+    ? escHtml(payload.now_playing)
+    : '<span class="sp-similar-live-fallback">Transmisión en vivo (sin título ICY)</span>';
+  const faviconHtml = st.favicon
+    ? `<img src="${escHtml(st.favicon)}" alt="" class="sp-similar-favicon" onerror="this.style.display='none'">`
+    : '<span class="sp-similar-favicon-fallback"><i class="fas fa-radio"></i></span>';
+
+  body.innerHTML = `
+    <div class="sp-similar-card">
+      <div class="sp-similar-top">
+        ${faviconHtml}
+        <div class="sp-similar-meta">
+          <div class="sp-similar-name">${escHtml(st.name || 'Radio curada')}</div>
+          <div class="sp-similar-reason">${escHtml(payload.match_reason || 'Afín a tu emisora actual')}</div>
+        </div>
+      </div>
+      <div class="sp-similar-now">
+        <i class="fas fa-music"></i>
+        <span class="sp-similar-track">${nowText}</span>
+      </div>
+      <div class="sp-similar-actions">
+        <button type="button" class="sp-similar-btn sp-similar-btn-refresh" title="Actualizar qué está sonando">
+          <i class="fas fa-arrows-rotate"></i> Actualizar
+        </button>
+        <button type="button" class="sp-similar-btn sp-similar-btn-play">
+          <i class="fas fa-play"></i> Sintonizar
+        </button>
+      </div>
+    </div>
+  `;
+
+  body.querySelector('.sp-similar-btn-refresh')?.addEventListener('click', () => {
+    restartSongPopupAutoClose();
+    loadSimilarCuratedStation(body, true);
+  });
+
+  body.querySelector('.sp-similar-btn-play')?.addEventListener('click', () => {
+    if (typeof play === 'function' && st.url) {
+      play(st.url, st.name, st.uuid);
+      hideSongPopup();
+    }
+  });
+}
+
+async function loadSimilarCuratedStation(body, forceRefresh = false) {
+  const meta = findCurrentStationMetadata();
+  if (!meta.url && !meta.uuid && !meta.name) {
+    body.innerHTML = '<div class="sp-similar-empty">Sintoniza una radio para ver qué suena en otra emisora curada parecida.</div>';
+    return;
+  }
+
+  const cacheKey = `${meta.uuid || ''}::${meta.url || ''}`;
+  const cached = similarCuratedCache.get(cacheKey);
+  if (!forceRefresh && cached && (Date.now() - cached.ts) < SIMILAR_CURATED_TTL_MS) {
+    renderSimilarCuratedCardContent(body, cached.data);
+    return;
+  }
+
+  body.innerHTML = '<div class="sp-similar-loading"><i class="fas fa-spinner fa-spin"></i> Buscando radio curada afín y lo que está tocando...</div>';
+
+  const qs = new URLSearchParams();
+  if (meta.uuid) qs.set('uuid', meta.uuid);
+  if (meta.url) qs.set('url', meta.url);
+  if (meta.name) qs.set('name', meta.name);
+  if (meta.tags) qs.set('tags', meta.tags);
+  if (meta.country) qs.set('country', meta.country);
+  if (meta.language) qs.set('language', meta.language);
+
+  try {
+    const res = await fetch(getApiUrl(`/api/curated/similar-nowplaying?${qs.toString()}`));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    similarCuratedCache.set(cacheKey, { ts: Date.now(), data });
+    if (body.isConnected) {
+      renderSimilarCuratedCardContent(body, data);
+    }
+  } catch (err) {
+    if (body.isConnected) {
+      body.innerHTML = '<div class="sp-similar-empty">No se pudo consultar la radio similar en este momento.</div>';
+    }
+  }
+}
+
+function renderSongPopupSimilarSection(data) {
+  if (!currentPlayingStation) return null;
+
+  const defaultQuery = String(data?.artist || data?.track || data?.raw_title || '').trim();
+  const wrap = document.createElement('div');
+  wrap.className = 'song-popup-similar song-popup-section';
+  wrap.innerHTML = `
+    <button class="song-popup-section-toggle expanded" type="button" aria-expanded="true">
+      <span class="song-popup-section-toggle-left">
+        <i class="fas fa-wand-magic-sparkles"></i>
+        <span>En otra radio parecida</span>
+      </span>
+      <i class="fas fa-chevron-down song-popup-toggle-chevron"></i>
+    </button>
+    <div class="song-popup-section-body">
+      <div class="sp-similar-body"></div>
+      <div class="sp-live-search-box">
+        <div class="sp-live-search-label">
+          <i class="fas fa-satellite-dish"></i> Buscar dónde suena ahora en todo el universo
+        </div>
+        <div class="sp-live-search-row">
+          <input type="text" class="sp-live-search-input" value="${escHtml(defaultQuery)}" placeholder="Artista o canción...">
+          <button type="button" class="sp-similar-btn sp-live-search-btn">
+            <i class="fas fa-magnifying-glass"></i> Buscar
+          </button>
+        </div>
+        <div class="sp-live-search-results"></div>
+      </div>
+    </div>
+  `;
+
+  const toggle = wrap.querySelector('.song-popup-section-toggle');
+  const sectionBody = wrap.querySelector('.song-popup-section-body');
+  const similarBody = wrap.querySelector('.sp-similar-body');
+  const searchInput = wrap.querySelector('.sp-live-search-input');
+  const searchBtn = wrap.querySelector('.sp-live-search-btn');
+  const resultsEl = wrap.querySelector('.sp-live-search-results');
+
+  if (toggle && sectionBody && similarBody) {
+    toggle.addEventListener('click', () => {
+      const collapsed = sectionBody.classList.toggle('hidden');
+      toggle.classList.toggle('expanded', !collapsed);
+      toggle.setAttribute('aria-expanded', String(!collapsed));
+      restartSongPopupAutoClose();
+    });
+    loadSimilarCuratedStation(similarBody, false);
+  }
+
+  const runLiveUniverseSearch = async () => {
+    const q = (searchInput?.value || '').trim();
+    if (q.length < 2) {
+      if (resultsEl) resultsEl.innerHTML = '<div class="sp-similar-empty">Escribe al menos 2 letras para buscar.</div>';
+      return;
+    }
+    clearTimeout(songPopupTimer);
+    if (searchBtn) searchBtn.disabled = true;
+    if (resultsEl) {
+      resultsEl.innerHTML = '<div class="sp-similar-loading"><i class="fas fa-spinner fa-spin"></i> Escaneando radios en vivo...</div>';
+    }
+    try {
+      const meta = findCurrentStationMetadata();
+      const qs = new URLSearchParams({ q });
+      if (meta.tags) qs.set('tags', meta.tags);
+      if (meta.url) qs.set('exclude_url', meta.url);
+      const res = await fetch(getApiUrl(`/api/live-song-search?${qs.toString()}`));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = await res.json();
+      const matches = Array.isArray(payload.matches) ? payload.matches : [];
+      if (!resultsEl || !resultsEl.isConnected) return;
+
+      if (!matches.length) {
+        resultsEl.innerHTML = `<div class="sp-similar-empty">Se escanearon ${payload.scanned || 0} radios y ninguna reportó coincidencias en vivo para "${escHtml(q)}".</div>`;
+        return;
+      }
+
+      resultsEl.innerHTML = `
+        <div class="sp-live-scanned">Escaneadas ${payload.scanned || matches.length} emisoras en vivo:</div>
+        <div class="sp-live-list">
+          ${matches.map((m, idx) => `
+            <div class="sp-live-item${m.exact_match ? ' is-exact' : ''}">
+              <div class="sp-live-item-info">
+                <div class="sp-live-item-head">
+                  <span class="sp-live-item-name">${escHtml(m.name)}</span>
+                  ${m.exact_match ? '<span class="sp-live-badge-exact">¡Sonando ahora!</span>' : ''}
+                </div>
+                <div class="sp-live-item-track">
+                  <i class="fas fa-music"></i> ${m.now_playing ? escHtml(m.now_playing) : '<span class="sp-similar-live-fallback">Sin título ICY</span>'}
+                </div>
+              </div>
+              <button type="button" class="sp-similar-btn sp-similar-btn-play sp-live-play-btn" data-idx="${idx}">
+                <i class="fas fa-play"></i>
+              </button>
+            </div>
+          `).join('')}
+        </div>
+      `;
+
+      resultsEl.querySelectorAll('.sp-live-play-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = matches[Number(btn.dataset.idx)];
+          if (item && item.url && typeof play === 'function') {
+            play(item.url, item.name, item.uuid);
+            hideSongPopup();
+          }
+        });
+      });
+    } catch {
+      if (resultsEl && resultsEl.isConnected) {
+        resultsEl.innerHTML = '<div class="sp-similar-empty">No se pudo completar el escaneo en vivo.</div>';
+      }
+    } finally {
+      if (searchBtn) searchBtn.disabled = false;
+    }
+  };
+
+  searchBtn?.addEventListener('click', runLiveUniverseSearch);
+  searchInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      runLiveUniverseSearch();
+    }
+  });
+  searchInput?.addEventListener('focus', () => clearTimeout(songPopupTimer));
+
+  return wrap;
+}
+
+registerSongPopupSection('similarCurated', renderSongPopupSimilarSection);
+
 /* ── Lightbox de portada: se abre dentro del tamaño del modal ── */
 function openCoverLightbox(src, alt) {
   clearTimeout(songPopupTimer);
@@ -3398,6 +4177,7 @@ function closeCoverLightbox() {
 const SONG_POPUP_AUTOCLOSE_MS = 60000;
 function restartSongPopupAutoClose() {
   clearTimeout(songPopupTimer);
+  if (isSongPopupPinned) return; // En modo fijado en pantalla no se auto-cierra
   const overlay = document.getElementById('songPopupOverlay');
   if (!overlay || overlay.classList.contains('hidden')) return;
   songPopupTimer = setTimeout(() => hideSongPopup(), SONG_POPUP_AUTOCLOSE_MS);
@@ -3793,6 +4573,7 @@ async function sendSongVote(vote, data) {
 }
 
 function hideSongPopup() {
+  isSongPopupPinned = false;
   const overlay = document.getElementById('songPopupOverlay');
   if (overlay) overlay.classList.add('hidden');
   const popup = document.getElementById('songPopup');
@@ -4211,15 +4992,195 @@ function initPinchToZoom() {
   }
 }
 
+/* ── Right-Edge Vertical Swipe Volume Gesture ── */
+let volumeToastTimer = null;
+
+function showVolumeToast(vol) {
+  let toast = document.getElementById('volumeToast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'volumeToast';
+    toast.className = 'zoom-toast';
+    document.body.appendChild(toast);
+  }
+  const pct = Math.round(vol * 100);
+  const iconCls = pct === 0
+    ? 'fa-volume-xmark'
+    : pct < 40
+      ? 'fa-volume-low'
+      : 'fa-volume-high';
+  toast.innerHTML = `<i class="fas ${iconCls}"></i> Volumen: <strong>${pct}%</strong>`;
+  toast.classList.add('show');
+
+  clearTimeout(volumeToastTimer);
+  volumeToastTimer = setTimeout(() => {
+    toast.classList.remove('show');
+  }, 1000);
+}
+
+function setAppVolume(val, showToast = false) {
+  const clamped = Math.min(Math.max(val, 0), 1);
+  if (typeof player !== 'undefined' && player) {
+    player.volume = clamped;
+    if (player.muted && clamped > 0) player.muted = false;
+  }
+  localStorage.setItem('radios_volume', clamped.toFixed(2));
+
+  const pct = Math.round(clamped * 100);
+  const slider = document.getElementById('volumeSlider');
+  const fill = document.getElementById('volumeMicroFill');
+  const badge = document.getElementById('volumeMicroBadge');
+  const icon = document.getElementById('volumeIcon');
+
+  if (slider) slider.value = pct;
+  if (fill) fill.style.width = `${pct}%`;
+  if (badge) badge.textContent = pct === 0 ? 'Mute' : `${pct}%`;
+  if (icon) {
+    icon.className = 'fas';
+    if (pct === 0) icon.classList.add('fa-volume-xmark');
+    else if (pct < 40) icon.classList.add('fa-volume-low');
+    else icon.classList.add('fa-volume-high');
+  }
+
+  if (showToast) {
+    showVolumeToast(clamped);
+  }
+  return clamped;
+}
+
+function initRightEdgeVolumeGesture() {
+  let state = 'idle'; // 'idle' | 'pending' | 'active'
+  let startX = 0;
+  let startY = 0;
+  let startVol = 1;
+
+  function ensureEdgeBar() {
+    let bar = document.getElementById('volumeEdgeBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'volumeEdgeBar';
+      bar.className = 'volume-edge-bar';
+      bar.innerHTML = '<div class="volume-edge-fill" id="volumeEdgeFill"></div>';
+      document.body.appendChild(bar);
+    }
+    return bar;
+  }
+
+  function updateEdgeBar(vol, visible) {
+    const bar = ensureEdgeBar();
+    const fill = document.getElementById('volumeEdgeFill');
+    if (fill) fill.style.height = `${Math.round(vol * 100)}%`;
+    bar.classList.toggle('show', visible);
+  }
+
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) {
+      state = 'idle';
+      updateEdgeBar(0, false);
+      return;
+    }
+    const target = e.target;
+    if (target && target.closest('input, textarea, select, button, a, label, [role="button"], .volume-micro-wrap, .song-popup-body')) {
+      state = 'idle';
+      return;
+    }
+    const touch = e.touches[0];
+    const edgeWidth = Math.min(88, Math.max(52, window.innerWidth * 0.22));
+    if (touch.clientX < window.innerWidth - edgeWidth) {
+      state = 'idle';
+      return;
+    }
+    state = 'pending';
+    startX = touch.clientX;
+    startY = touch.clientY;
+    const saved = parseFloat(localStorage.getItem('radios_volume'));
+    startVol = (typeof player !== 'undefined' && player && Number.isFinite(player.volume))
+      ? (player.muted ? 0 : player.volume)
+      : (Number.isFinite(saved) ? saved : 1);
+  }, { passive: true });
+
+  document.addEventListener('touchmove', (e) => {
+    if (state === 'idle') return;
+    if (e.touches.length !== 1) {
+      state = 'idle';
+      updateEdgeBar(0, false);
+      return;
+    }
+    const touch = e.touches[0];
+    const dx = Math.abs(touch.clientX - startX);
+    const dy = touch.clientY - startY;
+
+    if (state === 'pending') {
+      if (dx > 14 && dx > Math.abs(dy)) {
+        state = 'idle';
+        return;
+      }
+      if (Math.abs(dy) >= 14 && Math.abs(dy) >= dx * 1.2) {
+        state = 'active';
+      } else {
+        return;
+      }
+    }
+
+    if (state === 'active') {
+      if (e.cancelable) e.preventDefault();
+      const travelPx = Math.max(160, Math.min(260, window.innerHeight * 0.35));
+      const nextVol = setAppVolume(startVol - (dy / travelPx), true);
+      updateEdgeBar(nextVol, true);
+    }
+  }, { passive: false });
+
+  const endGesture = () => {
+    if (state === 'active') {
+      updateEdgeBar(0, false);
+    }
+    state = 'idle';
+  };
+
+  document.addEventListener('touchend', endGesture, { passive: true });
+  document.addEventListener('touchcancel', endGesture, { passive: true });
+}
+
+/* Abre el modal "Está Sonando" con la canción activa (o la emisora como respaldo). */
+function openCurrentSongInfo() {
+  const bar = document.getElementById('htmxNowPlaying');
+  const titleEl = bar?.querySelector('.htmx-np-title') || document.getElementById('nowPlayingTrackText');
+  let title = titleEl?.textContent?.trim() || '';
+
+  const esEstado = !title
+    || isGenericOrArtifactTitle(title)
+    || title.includes('Selecciona una emisora')
+    || title.includes('Sintonizando');
+
+  if (esEstado) {
+    title = (lastSongInfoTitle || '').trim()
+      || (currentPlayingStation?.name || '').trim();
+  }
+
+  if (title) {
+    fetchSongInfo(title, { forceOpen: true });
+  } else {
+    showToast('No hay información de canción disponible');
+  }
+}
+
 /* ── Boot ── */
 document.addEventListener('DOMContentLoaded', () => {
   init();
   initSongPopupDismiss();
   initPinchToZoom();
+  initRightEdgeVolumeGesture();
   initVoiceCommand();
   initChangelogModal();
 
-  // Click on now-playing minicard (#htmxNowPlaying) or track element to open song popup modal
+  // Botón "Ver canción" dentro de la minicard (delegado: sobrevive al polling HTMX)
+  document.getElementById('htmxNowPlaying')?.addEventListener('click', (evt) => {
+    if (!evt.target?.closest?.('[data-song-info]')) return;
+    evt.stopImmediatePropagation();
+    openCurrentSongInfo();
+  });
+
+  // Click en el resto de la minicard o en la pista oculta también abre el modal
   const popupTriggers = [
     document.getElementById('htmxNowPlaying'),
     document.getElementById('nowPlayingTrack')
@@ -4227,29 +5188,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
   popupTriggers.forEach(el => {
     if (!el) return;
-    el.addEventListener('click', () => {
-      const titleEl = el.querySelector('.htmx-np-title') || el.querySelector('#nowPlayingTrackText');
-      let title = titleEl?.textContent?.trim() || '';
-      if (!title || isGenericOrArtifactTitle(title)) {
-        title = (lastSongInfoTitle || '').trim() ||
-          (currentPlayingStation?.name || '').trim();
-      }
-      if (title) {
-        fetchSongInfo(title, { forceOpen: true });
-      } else {
-        showToast('No hay información de canción disponible');
-      }
+    el.addEventListener('click', (evt) => {
+      if (evt.target?.closest?.('[data-song-info]')) return;
+      openCurrentSongInfo();
     });
   });
 
-  // Detección de cambio de canción vía HTMX para alternar el fondo pastel oscuro
+  // Detección de cambio de canción vía HTMX para alternar el fondo pastel oscuro y actualizar la tarjeta viva
   document.body.addEventListener('htmx:afterSwap', (evt) => {
     const target = evt.detail?.target || evt.target;
     if (target && target.id === 'htmxNowPlaying') {
       const titleEl = target.querySelector('.htmx-np-title');
       const songTitle = titleEl ? titleEl.textContent.trim() : '';
-      if (songTitle && !isGenericOrArtifactTitle(songTitle)) {
+      if (songTitle && !isGenericOrArtifactTitle(songTitle) && songTitle !== 'Selecciona una emisora para comenzar') {
+        updateCardNowPlaying(songTitle);
         applySongTheme(songTitle);
+        if (songTitle !== lastSongInfoTitle) {
+          fetchSongInfo(songTitle);
+        }
       }
     }
   });

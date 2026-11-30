@@ -43,11 +43,11 @@ html, body {
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   overflow: hidden;
-  background: var(--bg-page);
+  background: var(--ambient-page-bg, var(--bg-page));
   font-family: 'Inter', sans-serif;
   color: var(--text-primary);
   touch-action: pan-x pan-y;
-  transition: background-color 1.5s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background 1.2s cubic-bezier(0.4, 0, 0.2, 1), background-color 1.5s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 @supports (height: 100dvh) {
@@ -72,7 +72,7 @@ html, body {
   height: calc(94vh / var(--ui-scale, 1));
   height: calc(94dvh / var(--ui-scale, 1));
   zoom: var(--ui-scale, 1);
-  background: var(--bg-card);
+  background: var(--ambient-card-bg, var(--bg-card));
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
@@ -80,7 +80,7 @@ html, body {
   flex-direction: column;
   overflow: hidden;
   position: relative;
-  transition: background-color 1.5s cubic-bezier(0.4, 0, 0.2, 1), border-color 1.5s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background 1.2s cubic-bezier(0.4, 0, 0.2, 1), background-color 1.5s cubic-bezier(0.4, 0, 0.2, 1), border-color 1.5s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 @supports (height: 100dvh) {
@@ -170,6 +170,11 @@ html, body {
 @keyframes pulseVoiceBtn {
   0%, 100% { transform: scale(1); box-shadow: 0 0 0 rgba(239, 68, 68, 0); }
   50% { transform: scale(1.08); box-shadow: 0 0 8px rgba(239, 68, 68, 0.6); }
+}
+
+.player-section,
+.controls-section {
+  display: none !important;
 }
 
 .player-section {
@@ -365,6 +370,31 @@ html, body {
   background: var(--border);
   color: var(--text-light);
   animation: none;
+}
+
+/* Botón explícito para abrir el modal "Está Sonando" desde la minicard */
+.htmx-np-info-btn {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 0.78rem;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.htmx-np-info-btn:hover,
+.htmx-np-info-btn:focus-visible {
+  background: var(--lavender-light);
+  color: var(--text-primary);
+  border-color: var(--lavender);
+  outline: none;
 }
 
 .htmx-np-indicator {
@@ -667,6 +697,8 @@ html, body {
   scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
   cursor: grab;
+  background: var(--ambient-stage-bg, transparent);
+  transition: background 1.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 #resultsSection.content-scroll:active {
   cursor: grabbing;
@@ -687,119 +719,133 @@ html, body {
 .results-list {
   display: flex;
   flex-direction: row;
-  gap: 16px;
-  padding: 12px 52px;
+  gap: 20px;
+  padding: 20px 60px;
   height: 100%;
-  align-items: stretch;
+  align-items: center;
   white-space: nowrap;
   box-sizing: border-box;
 }
 
 .station-card {
-  flex: 0 0 280px;
-  width: 280px;
-  scroll-snap-align: start;
+  position: relative;
+  flex: 0 0 clamp(280px, 80vw, 360px);
+  width: clamp(280px, 80vw, 360px);
+  max-width: 90vw;
+  height: calc(100% - 24px);
+  max-height: 580px;
+  min-height: 360px;
+  scroll-snap-align: center;
   margin-bottom: 0;
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-sm);
-  background: var(--bg-card);
-  border: 1.5px solid var(--border);
+  padding: 12px;
+  box-sizing: border-box;
+  border-radius: 22px;
+  background: var(--card-bg, var(--bg-card));
+  border: 1.5px solid var(--card-border, var(--border));
   overflow: hidden;
   cursor: pointer;
-  transition: border-color 0.2s, box-shadow 0.2s;
-}
-.station-card:hover {
-  border-color: var(--lavender);
-  box-shadow: var(--shadow-hover);
+  white-space: normal;
+  transition: transform 0.25s ease, border-color 0.6s ease, box-shadow 0.4s ease, background 0.8s ease, filter 0.4s ease, opacity 0.4s ease;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4), 0 4px 10px -2px rgba(0, 0, 0, 0.25);
 }
 
+/* Tarjetas inactivas (que no están sonando): tono ligeramente gris */
+.station-card:not(.playing) {
+  filter: grayscale(0.55) brightness(0.84);
+  opacity: 0.88;
+}
+
+.station-card:hover {
+  border-color: var(--card-accent, var(--lavender));
+  box-shadow: 0 14px 32px -4px rgba(0, 0, 0, 0.5), 0 0 18px var(--card-glow, rgba(144, 205, 244, 0.25));
+}
+
+.station-card:not(.playing):hover {
+  filter: grayscale(0.25) brightness(0.94);
+  opacity: 0.96;
+}
+
+.station-card.playing {
+  filter: none;
+  opacity: 1;
+  border-color: var(--card-border-playing, var(--peach));
+  box-shadow: 0 16px 36px -4px rgba(0, 0, 0, 0.55), 0 0 25px var(--card-glow, rgba(246, 173, 85, 0.35));
+  background: var(--card-bg-playing, rgba(232, 191, 132, 0.04));
+}
+
+/* Arte de la tarjeta */
 .station-card-art {
-  flex: 0 0 40%;
+  flex: 0 0 48%;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, var(--lavender-light), var(--sky-light));
+  background: var(--card-accent-soft, linear-gradient(135deg, rgba(144, 205, 244, 0.15), rgba(154, 230, 180, 0.1)));
   position: relative;
   overflow: hidden;
-  min-height: 0;
+  min-height: 140px;
+  border-radius: 14px;
+  border: 1px solid var(--card-border, var(--border));
+  transition: background 0.8s ease, border-color 0.6s ease;
 }
+
+.station-card.playing .station-card-art {
+  background: var(--card-accent-soft, linear-gradient(135deg, rgba(232, 191, 132, 0.22), rgba(232, 191, 132, 0.08)));
+  border-color: var(--card-border-playing, rgba(246, 173, 85, 0.3));
+}
+
 .station-card-art img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 0;
+  border-radius: 14px;
 }
+
 .station-card-art .placeholder-icon {
   width: 100%;
   height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  /* Transparente: deja ver el degradado pastel del arte de la tarjeta. */
   background: transparent;
-  color: var(--lavender);
-}
-.station-card-art .placeholder-icon svg {
-  width: 100%;
-  height: 100%;
-  display: block;
+  color: var(--card-accent, var(--lavender));
 }
 
+.station-card-art .placeholder-icon svg {
+  width: 80px;
+  height: 80px;
+  display: block;
+  opacity: 0.85;
+}
+
+/* Cuerpo de la tarjeta */
 .station-card-body {
   flex: 1;
-  padding: 16px 14px 12px;
+  padding: 16px 16px 64px; /* Espacio para el botón de abajo */
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
   justify-content: center;
+  align-items: center;
+  text-align: center;
 }
+
 .station-name-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-}
-
-.station-name-row .btn-play-card {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  font-size: 0.85rem;
-  flex-shrink: 0;
-  margin: 0;
-  background: var(--sage-light);
-  border: 1.5px solid var(--sage);
-  color: var(--text-primary);
-  display: flex;
-  align-items: center;
   justify-content: center;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.station-name-row .btn-play-card:hover {
-  background: var(--sage);
-  color: white;
-}
-
-.station-card.playing .station-name-row .btn-play-card {
-  background: var(--peach);
-  border-color: var(--peach);
-  color: #161722;
-}
-
-.station-name-row .station-name {
-  flex: 1;
-  min-width: 0;
+  width: 100%;
 }
 
 .station-name {
   font-weight: 700;
-  font-size: 1.2rem;
+  font-size: 1.25rem;
   color: var(--text-primary);
+  text-align: center;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -807,62 +853,205 @@ html, body {
   line-height: 1.3;
   white-space: normal;
 }
-.station-tags {
-  font-size: 0.85rem;
-  color: var(--text-light);
+
+/* Metadatos de la canción en vivo dentro de la tarjeta */
+.station-live-meta {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.station-card.playing .station-live-meta {
+  background: var(--card-accent-soft, rgba(246, 173, 85, 0.12));
+  border-color: var(--card-border-playing, rgba(246, 173, 85, 0.4));
+}
+
+.station-live-meta .live-meta-icon {
+  font-size: 1.1rem;
+  color: var(--card-accent, var(--lavender));
+  flex-shrink: 0;
+}
+
+.station-card.playing .station-live-meta .live-meta-icon {
+  color: var(--card-accent, var(--peach));
+  animation: spin-slow 12s linear infinite;
+}
+
+@keyframes spin-slow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.station-live-meta .live-meta-text {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.station-live-meta .live-meta-title {
+  display: block;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.25;
+}
+
+.station-live-meta .live-meta-artist {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--card-accent, var(--peach));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.station-card-footer {
-  padding: 8px 12px 10px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  border-top: 1px solid var(--border);
+.station-tags {
+  font-size: 0.8rem;
+  color: var(--text-light);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
-.btn-play-card {
-  background: var(--sage-light);
-  border: 1.5px solid var(--sage);
-  border-radius: 10px;
-  color: var(--text-primary);
-  width: 44px;
-  height: 44px;
+/* Controles en los bordes de la tarjeta */
+.card-edge-btn {
+  position: absolute;
+  z-index: 15;
+  border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  font-size: 1.1rem;
-  transition: all 0.15s;
-  flex-shrink: 0;
-  margin-right: auto;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  user-select: none;
 }
-.btn-play-card {
-  background: var(--sage-light);
-  border: 1.5px solid var(--sage);
-  border-radius: 8px;
+
+/* Botón superior: Play / Stop */
+.card-edge-top {
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 50px;
+  height: 50px;
+  background: rgba(22, 23, 34, 0.9);
+  backdrop-filter: blur(10px);
+  border: 2px solid var(--lavender);
   color: var(--text-primary);
+  font-size: 1.25rem;
+}
+
+.card-edge-top:hover {
+  transform: translateX(-50%) scale(1.1);
+  border-color: #fff;
+  color: #fff;
+}
+
+.station-card.playing .card-edge-top {
+  background: var(--card-accent, var(--peach));
+  border-color: #ffffff;
+  color: #161722;
+  box-shadow: 0 0 22px var(--card-glow, rgba(246, 173, 85, 0.7));
+}
+
+/* Botón Favorito en esquina superior derecha */
+.card-corner-fav {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  z-index: 15;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(22, 23, 34, 0.75);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: var(--text-secondary);
+  font-size: 0.95rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.card-corner-fav:hover,
+.card-corner-fav.is-fav {
+  color: #fc8181;
+  border-color: #fc8181;
+  background: rgba(252, 129, 129, 0.15);
+  transform: scale(1.1);
+}
+
+/* Botones laterales: Anterior y Siguiente */
+.card-edge-left,
+.card-edge-right {
+  top: 48%;
+  transform: translateY(-50%);
   width: 40px;
   height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
+  background: rgba(22, 23, 34, 0.85);
+  backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  color: var(--text-primary);
   font-size: 1rem;
-  transition: all 0.15s;
-  flex-shrink: 0;
 }
-.btn-play-card:hover {
-  background: var(--sage);
-  color: white;
+
+.card-edge-left { left: 18px; }
+.card-edge-right { right: 18px; }
+
+.card-edge-left:hover {
+  transform: translateY(-50%) scale(1.12);
+  border-color: var(--lavender);
+  background: rgba(35, 38, 56, 0.95);
 }
-.station-card.playing .btn-play-card {
-  background: var(--peach);
+
+.card-edge-right:hover {
+  transform: translateY(-50%) scale(1.12);
+  border-color: var(--lavender);
+  background: rgba(35, 38, 56, 0.95);
+}
+
+/* Botón inferior discreto sin texto: modal Está Sonando */
+.card-edge-bottom {
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 44px;
+  background: rgba(22, 23, 34, 0.9);
+  backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  color: var(--lavender);
+  font-size: 1.15rem;
+}
+
+.card-edge-bottom:hover {
+  transform: translateX(-50%) scale(1.12);
   border-color: var(--peach);
-  color: #161722;
+  color: var(--peach);
+}
+
+.station-card.playing .card-edge-bottom {
+  border-color: var(--card-accent, var(--lavender));
+  color: var(--card-accent, var(--lavender));
+  box-shadow: 0 0 16px var(--card-glow, rgba(144, 205, 244, 0.4));
 }
 
 .station-card-badges {
@@ -975,14 +1164,6 @@ html, body {
 .btn-add-card:hover { border-color: var(--sky); color: var(--sky); background: var(--sky-light); }
 .btn-dismiss-card:hover { border-color: var(--text-light); color: var(--text-light); }
 .btn-add-card.is-fav { border-color: var(--pink); color: var(--pink); background: var(--pink-light); }
-
-.station-card.playing {
-  border-color: var(--peach);
-  background: rgba(232, 191, 132, 0.08);
-}
-.station-card.playing .station-card-art {
-  background: linear-gradient(135deg, rgba(232, 191, 132, 0.22), rgba(232, 191, 132, 0.08));
-}
 
 
 
@@ -2183,31 +2364,30 @@ html, body {
   }
 
   .results-list {
-    padding: 12px;
-    gap: 10px;
+    padding: 12px 24px;
+    gap: 14px;
   }
 
   .station-card {
-    flex: 0 0 240px;
-    width: 240px;
+    flex: 0 0 clamp(260px, 86vw, 320px);
+    width: clamp(260px, 86vw, 320px);
+    height: calc(100% - 16px);
+    padding: 10px;
+    border-radius: 18px;
   }
   .station-card-art {
-    flex: 0 0 35%;
-    min-height: 50px;
+    flex: 0 0 44%;
+    min-height: 110px;
+    border-radius: 12px;
+  }
+  .station-card-art img {
+    border-radius: 12px;
   }
   .station-card-body {
-    padding: 8px 10px;
-  }
-  .station-name-row .btn-play-card {
-    width: 28px;
-    height: 28px;
-    font-size: 0.75rem;
+    padding: 10px 4px 50px;
   }
   .station-name {
-    font-size: 0.9rem;
-  }
-  .station-card-footer {
-    padding: 6px 10px;
+    font-size: 1.05rem;
   }
 }
 
@@ -3523,4 +3703,263 @@ html, body {
 .changelog-btn-ghost:hover {
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
+}
+
+/* ── Right-Edge Volume Gesture Indicator ── */
+.volume-edge-bar {
+  position: fixed;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 150px;
+  border-radius: 999px;
+  background: rgba(30, 24, 48, 0.72);
+  border: 1px solid rgba(201, 182, 217, 0.45);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+  z-index: 9999;
+}
+
+.volume-edge-bar.show {
+  opacity: 1;
+}
+
+.volume-edge-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffd700 0%, #c9b6d9 100%);
+  transition: height 0.04s linear;
+}
+
+/* ── Similar Curated Radio Card in Song Popup ── */
+.sp-similar-body {
+  padding-top: 8px;
+}
+
+.sp-similar-loading,
+.sp-similar-empty {
+  font-size: 0.82rem;
+  color: var(--text-secondary, #b8b0cc);
+  padding: 6px 2px;
+}
+
+.sp-similar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(201, 182, 217, 0.22);
+}
+
+.sp-similar-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sp-similar-favicon,
+.sp-similar-favicon-fallback {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.08);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gold, #ffd700);
+}
+
+.sp-similar-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.sp-similar-name {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-primary, #ffffff);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-similar-reason {
+  font-size: 0.74rem;
+  color: var(--text-secondary, #b8b0cc);
+  margin-top: 2px;
+}
+
+.sp-similar-now {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.82rem;
+  color: var(--gold, #ffd700);
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+.sp-similar-track {
+  color: var(--text-primary, #ffffff);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-similar-live-fallback {
+  font-weight: 400;
+  color: var(--text-secondary, #b8b0cc);
+  font-style: italic;
+}
+
+.sp-similar-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.sp-similar-btn {
+  border-radius: 8px;
+  padding: 6px 11px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid rgba(201, 182, 217, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary, #ffffff);
+  transition: background 0.16s ease, transform 0.12s ease;
+}
+
+.sp-similar-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.sp-similar-btn:active {
+  transform: scale(0.97);
+}
+
+.sp-similar-btn-play {
+  background: linear-gradient(135deg, rgba(255, 215, 0, 0.24), rgba(201, 182, 217, 0.22));
+  border-color: rgba(255, 215, 0, 0.55);
+  color: #ffd700;
+}
+
+/* ── Live Universe Song Search inside Song Popup ── */
+.sp-live-search-box {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(201, 182, 217, 0.2);
+}
+
+.sp-live-search-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary, #b8b0cc);
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sp-live-search-row {
+  display: flex;
+  gap: 6px;
+}
+
+.sp-live-search-input {
+  flex: 1;
+  min-width: 0;
+  border-radius: 8px;
+  border: 1px solid rgba(201, 182, 217, 0.28);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--text-primary, #ffffff);
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  outline: none;
+}
+
+.sp-live-search-input:focus {
+  border-color: rgba(255, 215, 0, 0.65);
+}
+
+.sp-live-scanned {
+  font-size: 0.72rem;
+  color: var(--text-secondary, #b8b0cc);
+  margin: 8px 0 6px;
+}
+
+.sp-live-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.sp-live-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(201, 182, 217, 0.16);
+}
+
+.sp-live-item.is-exact {
+  border-color: rgba(74, 222, 128, 0.5);
+  background: rgba(74, 222, 128, 0.08);
+}
+
+.sp-live-item-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.sp-live-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sp-live-item-name {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-primary, #ffffff);
+}
+
+.sp-live-badge-exact {
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(74, 222, 128, 0.2);
+  color: #4ade80;
+  border: 1px solid rgba(74, 222, 128, 0.4);
+}
+
+.sp-live-item-track {
+  font-size: 0.75rem;
+  color: var(--text-secondary, #b8b0cc);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

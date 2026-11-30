@@ -2,6 +2,12 @@
 
 ## Último Realizado
 
+- **29-11-2026:**
+  - La barra de "está sonando" ahora tiene un botón "Ver canción" que abre la ficha con portada, letra y detalles de la música en vivo.
+  - El botón inferior de las tarjetas ahora dice "Fijar canción en pantalla" para que se entienda mejor para qué sirve.
+  - Corregimos los nombres de canciones que aparecían cortados en la pantalla de Apple CarPlay cuando llevaban apóstrofes, tildes o símbolos especiales.
+  - Las tarjetas de radios que no están sonando ahora se ven ligeramente grises para que la emisora activa destaque de inmediato.
+  - Arreglamos varios fallos internos al cambiar rápido de emisora, abrir la ficha fija de la canción y buscar podcasts.
 - **19-11-2026:**
   - Agregamos soporte de reproducción en segundo plano a la app de Android para que la radio siga sonando cuando se bloquea la pantalla del tablet o celular, con una notificación persistente y botón para detenerla.
 - **17-11-2026:**

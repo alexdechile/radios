@@ -1,0 +1,116 @@
+{
+  "componentName": "Page",
+  "state": {
+    "podcastSearchQuery": "",
+    "podcastResults": [],
+    "selectedPodcastEpisode": null,
+    "isPlayingPodcast": false,
+    "podcastProgress": 0
+  },
+  "methods": {
+    "searchPodcasts": {
+      "type": "JSFunction",
+      "value": "async function() { const query = this.state.podcastSearchQuery; if (!query) return; const res = await fetch(getApiUrl('api/podcast-search?q=' + encodeURIComponent(query)), { headers: { 'User-Agent': 'RadiosApp/1.0' } }); const data = await res.json(); this.state.podcastResults = data; }"
+    },
+    "playPodcastEpisode": {
+      "type": "JSFunction",
+      "value": "function(episode) { this.state.selectedPodcastEpisode = episode; this.state.isPlayingPodcast = true; const url = episode.url || episode.audio_url; if (player && url) { player.src = { title: episode.title, sources: [{ src: url, type: 'audio/mpeg' }] }; player.play(); } }"
+    },
+    "pausePodcast": {
+      "type": "JSFunction",
+      "value": "function() { if (player) player.pause(); }"
+    },
+    "stopPodcast": {
+      "type": "JSFunction",
+      "value": "function() { if (player) { player.stop(); this.state.isPlayingPodcast = false; this.state.podcastProgress = 0; } }"
+    }
+  },
+  "children": [
+    {
+      "componentName": "TinyCard",
+      "props": {
+        "title": "Podcasts"
+      },
+      "children": [
+        {
+          "componentName": "TinyFormItem",
+          "props": {
+            "label": "Buscar podcast"
+          },
+          "children": [
+            {
+              "componentName": "TinyInput",
+              "props": {
+                "placeholder": "Título, artista o tema",
+                "modelValue": {
+                  "type": "JSExpression",
+                  "model": true,
+                  "value": "this.state.podcastSearchQuery"
+                },
+                "onChange": {
+                  "type": "JSFunction",
+                  "value": "function(event) { this.state.podcastSearchQuery = event.target.value; }"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "componentName": "TinyButton",
+          "props": {
+            "text": "Buscar",
+            "onClick": {
+              "type": "JSFunction",
+              "value": "searchPodcasts"
+            }
+          }
+        },
+        {
+          "componentName": "TinySelect",
+          "props": {
+            "placeholder": "Episodios recientes",
+            "modelValue": {
+              "type": "JSExpression",
+              "model": true,
+              "value": "this.state.selectedPodcastEpisode"
+            },
+            "options": [
+              {
+                "label": "Ningún episodio seleccionado",
+                "value": ""
+              }
+            ],
+            "onChange": {
+              "type": "JSFunction",
+              "value": "function(event) { const episode = this.state.podcastResults.find(e => e.label === event.target.value); if (episode) playPodcastEpisode(episode); }"
+            }
+          }
+        },
+        {
+          "componentName": "TinyGrid",
+          "props": {
+            "columns": [
+              {
+                "field": "title",
+                "title": "Título"
+              },
+              {
+                "field": "description",
+                "title": "Descripción"
+              },
+              {
+                "field": "duration",
+                "title": "Duración"
+              }
+            ],
+            "data": {
+              "type": "JSExpression",
+              "model": true,
+              "value": "this.state.podcastResults"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
