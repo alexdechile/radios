@@ -6,7 +6,7 @@
 const API_SERVERS = ['de1', 'de2', 'nl1', 'at1'];
 const UA = 'RadiosSketchApp/1.0';
 const STORE_KEY = 'radios_playlist';
-const APP_VERSION = '1.7.9';
+const APP_VERSION = '1.7.10';
 
 // Resolve API path relative to base path (handles /radios subpath on production)
 function getApiUrl(path) {
@@ -1399,6 +1399,175 @@ function openSongPopupPinned(url, name) {
   }
 }
 
+function buildStationCardHtml(s, opts = {}) {
+  const url = s.url_resolved || s.url || '';
+  const name = s.name || 'Sin nombre';
+  const tags = s.tags || '';
+  const favicon = s.favicon || '';
+  const uuid = s.stationuuid || s.uuid || '';
+  const country = s.country || '';
+  const bitrate = s.bitrate || '';
+  const codec = s.codec || '';
+  const inPl = playlist.some((p) => (uuid && p.uuid === uuid) || (url && p.url === url));
+  const isThisPlaying = opts.forcePlaying || (player && player.playing && currentPlayingStation && (
+    (url && currentPlayingStation.url === url) || (uuid && currentPlayingStation.uuid === uuid)
+  ));
+
+  const tagList = tags ? tags.split(',').map(t => t.trim()).filter(Boolean).slice(0, 3) : [];
+  const badgeHtml = [
+    opts.isUniverse ? `<span class="badge badge-universe"><i class="fas fa-satellite-dish"></i> Universo</span>` : '',
+    bitrate ? `<span class="badge badge-bitrate">${escHtml(bitrate)}k</span>` : '',
+    codec ? `<span class="badge badge-codec">${escHtml(codec)}</span>` : '',
+    country ? `<span class="badge badge-country">${escHtml(country)}</span>` : '',
+  ].filter(Boolean).join('');
+
+  const initialTrack = opts.initialTrack || (isThisPlaying && lastSongInfoTitle ? lastSongInfoTitle : '');
+  const healthBadgeHtml = opts.markHealthy
+    ? `<span class="health-badge healthy" title="En vivo"><i class="fas fa-circle-check"></i></span>`
+    : `<span class="health-badge checking" title="Verificando..."><i class="fas fa-spinner fa-spin"></i></span>`;
+
+  return `
+    <div class="station-card ${s.is_web ? 'web-result' : ''} ${opts.isUniverse ? 'universe-card' : ''} ${isThisPlaying ? 'playing' : ''}"
+      data-url="${escAttr(url)}"
+      data-uuid="${escAttr(uuid)}" 
+      data-name="${escAttr(name)}"
+      data-tags="${escAttr(tags)}"
+      data-favicon="${escAttr(favicon)}"
+      data-country="${escAttr(country)}"
+      data-bitrate="${escAttr(bitrate)}"
+      data-codec="${escAttr(codec)}"
+    >
+      <!-- Control superior: Play / Stop -->
+      <button class="card-edge-btn card-edge-top btn-card-playstop" title="${isThisPlaying ? 'Detener' : 'Reproducir'}">
+        <i class="fas ${isThisPlaying ? 'fa-stop' : 'fa-play'}"></i>
+      </button>
+
+      <!-- Favorito en esquina superior -->
+      <button class="card-corner-fav ${inPl ? 'is-fav' : ''}" title="${inPl ? 'Quitar de favoritos' : 'Agregar a favoritos'}">
+        <i class="fas fa-heart"></i>
+      </button>
+
+      <!-- Controles laterales: Anterior / Siguiente -->
+      <button class="card-edge-btn card-edge-left btn-card-prev" title="Radio anterior">
+        <i class="fas fa-backward-step"></i>
+      </button>
+      <button class="card-edge-btn card-edge-right btn-card-next" title="Radio siguiente">
+        <i class="fas fa-forward-step"></i>
+      </button>
+
+      <div class="station-card-art">
+        ${favicon
+          ? `<img src="${escAttr(favicon)}" alt="" loading="lazy" onerror="faviconError(this)">`
+          : `<div class="placeholder-icon">${PLACEHOLDER_SVG}</div>`
+        }
+      </div>
+      <div class="station-card-body">
+        <div class="station-name-row">
+          <div class="station-name">
+            ${escHtml(name)}
+            ${healthBadgeHtml}
+          </div>
+        </div>
+
+        <!-- Metadatos de la canción en vivo dentro de la tarjeta (tocar abre el modal cuando está sonando) -->
+        <div class="station-live-meta" title="Ver canción en pantalla">
+          <span class="live-meta-icon"><i class="fas fa-compact-disc"></i></span>
+          <div class="live-meta-text">
+            <span class="live-meta-title">${initialTrack ? escHtml(initialTrack) : 'Transmisión en directo'}</span>
+            <span class="live-meta-artist" style="${isThisPlaying ? 'display:block;' : 'display:none;'}">${isThisPlaying ? escHtml(name) : ''}</span>
+          </div>
+          <span class="live-meta-open-hint" aria-hidden="true"><i class="fas fa-chevron-right"></i></span>
+        </div>
+
+        ${tagList.length ? `<div class="station-tags">${escHtml(tagList.join(', '))}</div>` : ''}
+        <div class="station-card-badges">${badgeHtml}</div>
+      </div>
+
+      <!-- Control inferior visible: abre el modal de Está Sonando -->
+      <button class="card-edge-btn card-edge-bottom btn-card-modal" title="Ver canción y radios similares" aria-label="Ver canción">
+        <i class="fas fa-compact-disc"></i>
+        <span>Ver canción</span>
+      </button>
+    </div>
+  `;
+}
+
+function ensureStationCardAndFocus(station) {
+  if (!station) return null;
+  const url = (station.url_resolved || station.url || '').trim();
+  const uuid = (station.stationuuid || station.uuid || '').trim();
+  const name = (station.name || 'Radio').trim();
+  if (!url && !uuid) return null;
+
+  // Asegurar que la vista principal de cards esté visible
+  const resultsSection = document.getElementById('resultsSection');
+  const playlistSection = document.getElementById('playlistSection');
+  if (resultsSection && resultsSection.classList.contains('hidden')) {
+    resultsSection.classList.remove('hidden');
+    if (playlistSection) playlistSection.classList.add('hidden');
+  }
+
+  const container = document.getElementById('results');
+  if (!container) return null;
+
+  let card = [...container.querySelectorAll('.station-card')].find((el) =>
+    (url && el.dataset.url === url) || (uuid && el.dataset.uuid === uuid)
+  );
+
+  if (!card) {
+    const normalized = {
+      uuid,
+      name,
+      url,
+      favicon: station.favicon || '',
+      tags: station.tags || '',
+      country: station.country || '',
+      bitrate: station.bitrate || '',
+      codec: station.codec || '',
+    };
+
+    if (!searchResults.some((s) => (url && (s.url_resolved || s.url) === url) || (uuid && (s.stationuuid || s.uuid) === uuid))) {
+      searchResults.unshift(normalized);
+    }
+
+    const statusMsg = container.querySelector('.status-msg');
+    if (statusMsg) statusMsg.remove();
+
+    const tpl = document.createElement('template');
+    tpl.innerHTML = buildStationCardHtml(normalized, {
+      forcePlaying: true,
+      initialTrack: station.now_playing || '',
+      isUniverse: Boolean(station.from_universe),
+      markHealthy: true,
+    }).trim();
+    card = tpl.content.firstElementChild;
+
+    if (card) {
+      const currentPlayingCard = container.querySelector('.station-card.playing');
+      const filterBar = container.querySelector('.health-filter-bar');
+      if (currentPlayingCard && currentPlayingCard.parentNode === container) {
+        currentPlayingCard.insertAdjacentElement('afterend', card);
+      } else if (filterBar && filterBar.parentNode === container) {
+        filterBar.insertAdjacentElement('afterend', card);
+      } else {
+        container.prepend(card);
+      }
+      hydrateStationCardColors([card]);
+      initCarousel();
+    }
+  } else if (station.now_playing) {
+    const metaTitle = card.querySelector('.live-meta-title');
+    if (metaTitle) metaTitle.textContent = station.now_playing;
+  }
+
+  if (card) {
+    requestAnimationFrame(() => {
+      card.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    });
+  }
+  return card;
+}
+
 function renderResults(stations, isAppend = false) {
   const container = document.getElementById('results');
 
@@ -1423,90 +1592,7 @@ function renderResults(stations, isAppend = false) {
     return;
   }
 
-  const cardsHtml = stations.map((s) => {
-    const url = s.url_resolved || s.url || '';
-    const name = s.name || 'Sin nombre';
-    const tags = s.tags || '';
-    const favicon = s.favicon || '';
-    const uuid = s.stationuuid || s.uuid || '';
-    const country = s.country || '';
-    const bitrate = s.bitrate || '';
-    const codec = s.codec || '';
-    const inPl = playlist.some((p) => (uuid && p.uuid === uuid) || (url && p.url === url));
-    const isThisPlaying = player && player.playing && currentPlayingStation && (
-      (url && currentPlayingStation.url === url) || (uuid && currentPlayingStation.uuid === uuid)
-    );
-
-    const tagList = tags ? tags.split(',').map(t => t.trim()).filter(Boolean).slice(0, 3) : [];
-    const badgeHtml = [
-      bitrate ? `<span class="badge badge-bitrate">${escHtml(bitrate)}k</span>` : '',
-      codec ? `<span class="badge badge-codec">${escHtml(codec)}</span>` : '',
-      country ? `<span class="badge badge-country">${escHtml(country)}</span>` : '',
-    ].filter(Boolean).join('');
-
-    return `
-      <div class="station-card ${s.is_web ? 'web-result' : ''} ${isThisPlaying ? 'playing' : ''}"
-        data-url="${escAttr(url)}"
-        data-uuid="${escAttr(uuid)}" 
-        data-name="${escAttr(name)}"
-        data-tags="${escAttr(tags)}"
-        data-favicon="${escAttr(favicon)}"
-        data-country="${escAttr(country)}"
-        data-bitrate="${escAttr(bitrate)}"
-        data-codec="${escAttr(codec)}"
-      >
-        <!-- Control superior: Play / Stop -->
-        <button class="card-edge-btn card-edge-top btn-card-playstop" title="${isThisPlaying ? 'Detener' : 'Reproducir'}">
-          <i class="fas ${isThisPlaying ? 'fa-stop' : 'fa-play'}"></i>
-        </button>
-
-        <!-- Favorito en esquina superior -->
-        <button class="card-corner-fav ${inPl ? 'is-fav' : ''}" title="${inPl ? 'Quitar de favoritos' : 'Agregar a favoritos'}">
-          <i class="fas fa-heart"></i>
-        </button>
-
-        <!-- Controles laterales: Anterior / Siguiente -->
-        <button class="card-edge-btn card-edge-left btn-card-prev" title="Radio anterior">
-          <i class="fas fa-backward-step"></i>
-        </button>
-        <button class="card-edge-btn card-edge-right btn-card-next" title="Radio siguiente">
-          <i class="fas fa-forward-step"></i>
-        </button>
-
-        <div class="station-card-art">
-          ${favicon
-            ? `<img src="${escAttr(favicon)}" alt="" loading="lazy" onerror="faviconError(this)">`
-            : `<div class="placeholder-icon">${PLACEHOLDER_SVG}</div>`
-          }
-        </div>
-        <div class="station-card-body">
-          <div class="station-name-row">
-            <div class="station-name">
-              ${escHtml(name)}
-              <span class="health-badge checking" title="Verificando..."><i class="fas fa-spinner fa-spin"></i></span>
-            </div>
-          </div>
-
-          <!-- Metadatos de la canción en vivo dentro de la tarjeta -->
-          <div class="station-live-meta">
-            <span class="live-meta-icon"><i class="fas fa-compact-disc"></i></span>
-            <div class="live-meta-text">
-              <span class="live-meta-title">${isThisPlaying && lastSongInfoTitle ? escHtml(lastSongInfoTitle) : 'Transmisión en directo'}</span>
-              <span class="live-meta-artist" style="${isThisPlaying && currentPlayingStation ? 'display:block;' : 'display:none;'}">${isThisPlaying && currentPlayingStation ? escHtml(currentPlayingStation.name) : ''}</span>
-            </div>
-          </div>
-
-          ${tagList.length ? `<div class="station-tags">${escHtml(tagList.join(', '))}</div>` : ''}
-          <div class="station-card-badges">${badgeHtml}</div>
-        </div>
-
-        <!-- Control inferior discreto sin texto: fija el modal de Está Sonando -->
-        <button class="card-edge-btn card-edge-bottom btn-card-modal" title="Fijar canción en pantalla" aria-label="Fijar canción en pantalla">
-          <i class="fas fa-compact-disc"></i>
-        </button>
-      </div>
-    `;
-  }).join('');
+  const cardsHtml = stations.map((s) => buildStationCardHtml(s)).join('');
 
   // Build health filter bar (only for initial render)
   const filterBar = !isAppend ? `
@@ -1959,10 +2045,30 @@ function play(url, name, uuid) {
   // Clear previous metadata interval
   if (metadataInterval) clearInterval(metadataInterval);
 
+  // Si el carrusel ya tiene cards pero ninguna corresponde a esta emisora (ej. radio del universo o última radio no curada), crearla y centrarla
+  const existingResultCards = document.querySelectorAll('#results .station-card');
+  const hasMatchingResultCard = [...existingResultCards].some((el) =>
+    (url && el.dataset.url === url) || (uuid && el.dataset.uuid === uuid)
+  );
+  if (existingResultCards.length > 0 && !hasMatchingResultCard && url) {
+    ensureStationCardAndFocus({
+      ...sData,
+      url,
+      name,
+      uuid,
+      favicon,
+      from_universe: !playlist.some((p) => (uuid && p.uuid === uuid) || (url && p.url === url)),
+    });
+  }
+
   // Remove playing state from all, then highlight matching card
   document.querySelectorAll('.station-card, .pl-item').forEach((el) => {
     const matches = (url && el.dataset.url === url) || (uuid && el.dataset.uuid === uuid);
     el.classList.toggle('playing', !!matches);
+    const playIcon = el.querySelector('.btn-card-playstop i');
+    if (playIcon) playIcon.className = matches ? 'fas fa-stop' : 'fas fa-play';
+    const playBtn = el.querySelector('.btn-card-playstop');
+    if (playBtn) playBtn.title = matches ? 'Detener' : 'Reproducir';
   });
   const activePlayingEl = document.querySelector('#results .station-card.playing');
   if (activePlayingEl && activePlayingEl._cardColor) {
@@ -2298,6 +2404,12 @@ function onResultsClick(e) {
       card.remove();
       return;
     }
+  }
+
+  // Tocar el bloque de canción en vivo dentro de la card que está sonando abre el modal en vez de reiniciar la radio
+  if (e.target.closest('.station-live-meta') && card.classList.contains('playing')) {
+    openSongPopupPinned(url, name);
+    return;
   }
 
   document.querySelectorAll('#results .station-card.playing').forEach(el => el.classList.remove('playing'));
@@ -3973,6 +4085,7 @@ function renderSimilarCuratedCardContent(body, payload) {
 
   body.querySelector('.sp-similar-btn-play')?.addEventListener('click', () => {
     if (typeof play === 'function' && st.url) {
+      ensureStationCardAndFocus({ ...st, now_playing: payload.now_playing || '' });
       play(st.url, st.name, st.uuid);
       hideSongPopup();
     }
@@ -4119,6 +4232,7 @@ function renderSongPopupSimilarSection(data) {
         btn.addEventListener('click', () => {
           const item = matches[Number(btn.dataset.idx)];
           if (item && item.url && typeof play === 'function') {
+            ensureStationCardAndFocus({ ...item, from_universe: !item.curated });
             play(item.url, item.name, item.uuid);
             hideSongPopup();
           }

@@ -871,6 +871,33 @@ html, body {
 .station-card.playing .station-live-meta {
   background: var(--card-accent-soft, rgba(246, 173, 85, 0.12));
   border-color: var(--card-border-playing, rgba(246, 173, 85, 0.4));
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, transform 0.18s ease;
+}
+
+.station-card.playing .station-live-meta:hover {
+  background: var(--card-accent-soft, rgba(246, 173, 85, 0.2));
+  border-color: var(--card-accent, var(--peach));
+  transform: translateY(-1px);
+}
+
+.station-live-meta .live-meta-open-hint {
+  display: none;
+  font-size: 0.78rem;
+  color: var(--card-accent, var(--lavender));
+  opacity: 0.75;
+  flex-shrink: 0;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.station-card.playing .station-live-meta .live-meta-open-hint {
+  display: inline-flex;
+  align-items: center;
+}
+
+.station-card.playing .station-live-meta:hover .live-meta-open-hint {
+  opacity: 1;
+  transform: translateX(2px);
 }
 
 .station-live-meta .live-meta-icon {
@@ -1028,30 +1055,60 @@ html, body {
   background: rgba(35, 38, 56, 0.95);
 }
 
-/* Botón inferior discreto sin texto: modal Está Sonando */
+/* Botón inferior visible: abre el modal Está Sonando */
 .card-edge-bottom {
-  bottom: 18px;
+  bottom: 16px;
   left: 50%;
   transform: translateX(-50%);
-  width: 44px;
-  height: 44px;
-  background: rgba(22, 23, 34, 0.9);
+  width: auto;
+  min-width: 128px;
+  height: 36px;
+  padding: 0 15px;
+  border-radius: 999px;
+  gap: 7px;
+  background: rgba(22, 23, 34, 0.92);
   backdrop-filter: blur(8px);
-  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.card-edge-bottom i {
   color: var(--lavender);
-  font-size: 1.15rem;
+  font-size: 0.95rem;
 }
 
 .card-edge-bottom:hover {
-  transform: translateX(-50%) scale(1.12);
+  transform: translateX(-50%) scale(1.06);
   border-color: var(--peach);
+  color: var(--peach);
+}
+
+.card-edge-bottom:hover i {
   color: var(--peach);
 }
 
 .station-card.playing .card-edge-bottom {
   border-color: var(--card-accent, var(--lavender));
   color: var(--card-accent, var(--lavender));
+  background: rgba(22, 23, 34, 0.95);
   box-shadow: 0 0 16px var(--card-glow, rgba(144, 205, 244, 0.4));
+}
+
+.station-card.playing .card-edge-bottom i {
+  color: var(--card-accent, var(--peach));
+}
+
+.station-card-badges .badge-universe {
+  background: rgba(144, 205, 244, 0.16);
+  color: var(--lavender);
+  border: 1px solid rgba(144, 205, 244, 0.4);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .station-card-badges {

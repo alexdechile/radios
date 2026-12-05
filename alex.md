@@ -2,6 +2,9 @@
 
 ## Último Realizado
 
+- **05-12-2026:**
+  - Las tarjetas de radio ahora muestran un botón claro "Ver canción" abajo y permiten tocar la caja de la canción en vivo para abrir directamente la ventana de "Está Sonando".
+  - Al buscar una canción en todo el universo y sintonizar una emisora nueva, ahora se crea y centra automáticamente su propia tarjeta en el carrusel para controlarla, ver qué suena y guardarla en favoritos.
 - **29-11-2026:**
   - La barra de "está sonando" ahora tiene un botón "Ver canción" que abre la ficha con portada, letra y detalles de la música en vivo.
   - El botón inferior de las tarjetas ahora dice "Fijar canción en pantalla" para que se entienda mejor para qué sirve.
